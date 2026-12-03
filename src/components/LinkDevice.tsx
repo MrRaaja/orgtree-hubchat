@@ -76,6 +76,8 @@ function OfferTab({ onClose }: { onClose: () => void }) {
   const snap = useSnap();
   const [st, setSt] = useState<Of>({ k: "starting" });
   const [attempt, setAttempt] = useState(0);
+  // fork fix: with several hubs, the user picks the one the new device can reach (null: the app picks)
+  const [via, setVia] = useState<string | null>(null);
   const run = useRef(0);
   const now = useNow(st.k === "waiting");
 
@@ -84,7 +86,7 @@ function OfferTab({ onClose }: { onClose: () => void }) {
     setSt({ k: "starting" });
     void (async () => {
       let o: LinkStart;
-      try { o = await api.linkOffer(); }
+      try { o = await api.linkOffer(via); }
       catch (e) { if (run.current === my) setSt({ k: "error", msg: errText(e) }); return; }
       if (run.current !== my) return;
       const until = Date.now() + OFFER_FOR;
@@ -102,9 +104,22 @@ function OfferTab({ onClose }: { onClose: () => void }) {
       }
     })();
     return () => { run.current++; };
-  }, [attempt]);
+  }, [attempt, via]);
 
   const again = () => setAttempt((a) => a + 1);
+  const hubs = snap.state?.hubs;
+  /** Other connected hubs this code could go through instead. */
+  const others = (current: string | null) => (hubs || []).filter((h) => h.state === "connected" && h.url !== current);
+  const hubPick = (current: string | null) => {
+    const list = others(current);
+    if (!list.length) return null;
+    return (
+      <div className="offer-hubs">
+        <span>The new device can't reach {current ? hubLabel(hubs, current) : "this hub"}? Use</span>
+        {list.map((h) => <button key={h.url} type="button" className="fchip" onClick={() => setVia(h.url)} title={h.url}>{h.name || h.url.replace(/^https?:\/\//, "")}</button>)}
+      </div>
+    );
+  };
   const approve = async (o: LinkStart, until: number, r: LinkLookup) => {
     setSt({ k: "sending", o, until, r });
     try { const hub = await api.linkApprove(r.code); setSt({ k: "done", name: r.device_name || "The new device", hub }); }
@@ -112,7 +127,6 @@ function OfferTab({ onClose }: { onClose: () => void }) {
   };
   const deny = () => { run.current++; setSt({ k: "denied" }); };
   const blk = platform === "android" ? " block" : "";
-  const hubs = snap.state?.hubs;
   const self = useDeviceWord();
   const isWin = useIsWindowsDesktop();
 
@@ -147,6 +161,7 @@ function OfferTab({ onClose }: { onClose: () => void }) {
     return (
       <>
         {card}
+        {st.k === "error" ? hubPick(via) : null}
         {st.k !== "starting" ? (
           <Acts>
             {platform === "desktop" ? <button className="btn ghost" onClick={onClose}>Close</button> : null}
@@ -165,6 +180,7 @@ function OfferTab({ onClose }: { onClose: () => void }) {
         <div className="paircode long">{st.o.code}</div>
         <div className="offer-hub">Through <b>{hubLabel(hubs, st.o.hub)}</b> <span className="mono">{st.o.hub}</span></div>
       </div>
+      {hubPick(st.o.hub)}
       {st.o.phone_access_off
         ? <NoteCard icon="warning" warn><b>Phone access is off on this {isWin ? "PC" : "device"},</b> so other devices can't reach its hub. In Orgtree, open App settings › Mail hub › Connect your phone and turn on phone access, then show a new code.</NoteCard>
         : null}

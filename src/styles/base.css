@@ -524,3 +524,12 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   .amap-kids { margin: 12px 0 0 18px; padding-left: 18px; }
   .amap-kid::before { left: -18px; width: 18px; }
 }
+
+/* fork: link hub picker */
+.offer-hubs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 10px 0 4px; font-size: 12.5px; color: var(--dim); }
+.nsess-models .fchip.nsess-special { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, transparent); display: inline-flex; align-items: center; gap: 4px; }
+.nsess-models .fchip.nsess-special .ic { width: 14px; height: 14px; }
+.nsess-models .fchip.nsess-special.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+.nsess-warn { display: flex; align-items: center; gap: 8px; margin: -6px 0 14px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.nsess-warn .ic { width: 16px; height: 16px; flex: none; }
+.btn.primary.nsess-special-go { background: var(--bad); border-color: var(--bad); color: #fff; }
