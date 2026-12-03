@@ -60,6 +60,8 @@ export function projectTree<R extends { peer: string }>(rows: R[], closed: Set<s
 }
 
 const MODELS = ["opus", "sonnet", "haiku"] as const;
+/** Fable: kept apart (red, locked) for special cases; never the default, and Enter doesn't start with it. */
+const SPECIAL = "fable";
 
 /** The request the project agent gets; it runs hub-session, which names the new agent "<project>-<task>". */
 function request(project: string, task: string, model: string, what: string) {
@@ -82,11 +84,13 @@ export function NewSessionDialog({ peer, onClose }: { peer: string; onClose: () 
   };
   const body = (
     <div className="nsess">
-      <label>Session name<input autoFocus value={task} onChange={(e) => setTask(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") start(); }} placeholder="e.g. homography" autoComplete="off" autoCapitalize="off" spellCheck={false} /></label>
+      <label>Session name<input autoFocus value={task} onChange={(e) => setTask(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && model !== SPECIAL) start(); }} placeholder="e.g. homography" autoComplete="off" autoCapitalize="off" spellCheck={false} /></label>
       {clean ? <div className="nsess-hint">Shows as <b>{project}-{clean}</b></div> : null}
       <label>Task (optional)<textarea value={what} onChange={(e) => setWhat(e.target.value)} rows={3} placeholder="What this session should work on" dir="auto" /></label>
-      <div className="nsess-models">{MODELS.map((m) => <button key={m} type="button" className={"fchip" + (model === m ? " on" : "")} onClick={() => setModel(m)}>{m}</button>)}</div>
-      <div className="nsess-f"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!clean} onClick={start}><Icon name="add" />Start session</button></div>
+      <div className="nsess-models">{MODELS.map((m) => <button key={m} type="button" className={"fchip" + (model === m ? " on" : "")} onClick={() => setModel(m)}>{m}</button>)}
+        <button type="button" className={"fchip nsess-special" + (model === SPECIAL ? " on" : "")} onClick={() => setModel(model === SPECIAL ? "opus" : SPECIAL)} title="Fable: for special cases only"><Icon name="lock" />fable</button></div>
+      {model === SPECIAL ? <div className="nsess-warn"><Icon name="lock" />Fable is for special cases. This session will run on Fable.</div> : null}
+      <div className="nsess-f"><button className="btn ghost" onClick={onClose}>Cancel</button><button className={"btn primary" + (model === SPECIAL ? " nsess-special-go" : "")} disabled={!clean} onClick={start}>{model === SPECIAL ? <Icon name="lock" /> : <Icon name="add" />}{model === SPECIAL ? "Start with Fable" : "Start session"}</button></div>
     </div>
   );
   if (platform === "android") {
