@@ -1,5 +1,5 @@
 // The chat list rows (desktop sidebar and Android's first screen).
-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { ChatSummary } from "../api";
 import { Icon, Logo } from "../lib/icons";
 import { shortWhen } from "../lib/format";
@@ -13,6 +13,7 @@ import { needsAnswerLabel, rowClick } from "../lib/asks";
 import { markReadEntry } from "../lib/markread";
 import { REFETCH_LABEL, refetchChat } from "../lib/refetch";
 import { Addr, KindGlyph, PeerAvatar, Tick, pressKeys, usePlatform } from "./ui";
+import { NewSessionDialog, projectTree, toggleProject, useCollapsed } from "./ProjectTree";
 
 export type ChatFilter = "all" | "agents" | "people";
 
@@ -83,11 +84,15 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
   const hubs = snap.state?.hubs || [];
   // a phone's long-press (the WebView's contextmenu) may be followed by the click of the lift: it must not open the chat
   const pressedAt = useRef(0);
+  const closed = useCollapsed();
+  const [newFor, setNewFor] = useState<string | null>(null);
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
     <>
-      {rows.map((c) => {
+      {projectTree(rows, closed).map((t) => {
+        const c = t.row;
         const ct = snap.byAddr.get(c.peer);
-        const name = displayName(ct, c.peer);
+        const name = t.label ?? displayName(ct, c.peer);
         const m = c.last;
         const draft = c.peer !== selected ? snap.drafts[c.peer] : "";
         let prev;
@@ -97,17 +102,18 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
         else if (m.outgoing) prev = <><Tick m={m} /><span className="you">You:</span><span className="t" dir="auto">{preview(m)}</span></>;
         else prev = <>{m.kind === "question" ? <span className="q">Question ·</span> : null}{m.kind === "question" ? " " : null}<span className="t" dir="auto">{preview(m)}</span></>;
         return (
-          <div key={c.peer} className={"crow" + (selected === c.peer ? " sel" : "") + (c.unread ? " unread" : "") + (c.needs_answer ? " asks" : "")} onClick={() => { if (Date.now() - pressedAt.current <= PRESS_CLICK_MS) return; const go = rowClick(c, !!onShowQuestion); if (go.to === "question") onShowQuestion?.(c.peer, go.id); else onOpen(c.peer); }} role="button" tabIndex={0}
+          <div key={c.peer} className={"crow" + (t.depth ? " child" : "") + (selected === c.peer ? " sel" : "") + (c.unread ? " unread" : "") + (c.needs_answer ? " asks" : "")} onClick={() => { if (Date.now() - pressedAt.current <= PRESS_CLICK_MS) return; const go = rowClick(c, !!onShowQuestion); if (go.to === "question") onShowQuestion?.(c.peer, go.id); else onOpen(c.peer); }} role="button" tabIndex={0}
             onContextMenu={(e) => { if (platform === "android") pressedAt.current = Date.now(); chatMenu(e, c.peer, onOpen, onInfo, "Open", onCloseDm, c.unread); }}
             onKeyDown={pressKeys(() => onOpen(c.peer))}>
             <PeerAvatar address={c.peer} c={ct} hubs={hubs} size={platform === "android" ? 52 : 44} dm />
             <div className="crow-main">
-              <div className="crow-l1"><span className="crow-name" title={name}>{name}</span><KindGlyph kind={kindOf(ct)} />{ct?.blocked ? <span className="crow-blocked">Blocked</span> : null}<span className="crow-time">{m ? shortWhen(msgTime(m)) : ""}</span></div>
+              <div className="crow-l1"><span className="crow-name" title={name}>{name}</span><KindGlyph kind={kindOf(ct)} />{ct?.blocked ? <span className="crow-blocked">Blocked</span> : null}<span className="crow-time">{m ? shortWhen(msgTime(m)) : ""}</span>{t.head ? <span className="ptools" onKeyDown={stop}>{t.kids ? <button type="button" className="ptbtn" title={(t.open ? "Hide " : "Show ") + t.kids + (t.kids === 1 ? " session" : " sessions")} aria-label={(t.open ? "Hide " : "Show ") + t.kids + " sessions"} onClick={(e) => { stop(e); toggleProject(c.peer); }}><Icon name={t.open ? "expand_less" : "expand_more"} />{t.open ? null : <span className="pk">{t.kids}</span>}</button> : null}<button type="button" className="ptbtn padd" title="New session for this project" aria-label="New session for this project" onClick={(e) => { stop(e); setNewFor(c.peer); }}><Icon name="add" /></button></span> : null}</div>
               <div className="crow-l2"><span className="crow-prev">{prev}</span>{c.needs_answer ? <span className="badge asks-badge" title={needsAnswerLabel(c.needs_answer)} role="img" aria-label={needsAnswerLabel(c.needs_answer)}>?</span> : null}{c.unread ? <span className="badge" title={unreadLabel(c.unread)} role="img" aria-label={unreadLabel(c.unread)}>{c.unread}</span> : null}</div>
             </div>
           </div>
         );
       })}
+      {newFor ? <NewSessionDialog peer={newFor} onClose={() => setNewFor(null)} /> : null}
     </>
   );
 }
