@@ -336,14 +336,15 @@ mod tests {
         e.reconcile_picture(&b,false).await.unwrap();
     }
     #[tokio::test]
-    async fn picture_linked_device_fetches_without_minting_and_chat_metadata_is_kept() {
+    async fn picture_linked_device_fetches_without_minting_and_unrostered_metadata_is_ignored() {
         let e=engine();let owner=e.me.address();let image=image();
         let (h,proof)=hub(vec![serde_json::json!({"picture":image}),serde_json::json!({"picture":image})]).await;
         e.reconcile_picture(&h,true).await.unwrap();
         assert_eq!(proof.await.unwrap()[1].1["picture"]["revision"],image.meta.revision);
         assert_eq!(e.store.picture(&owner).unwrap(),Some(image.clone()));
         let entry:crate::hub::RosterEntry=serde_json::from_value(serde_json::json!({"slug":"direct.aaaaaa","kind":"chat","picture":image.meta})).unwrap();
-        e.observe_pictures(&[entry]).unwrap();assert!(e.store.picture_meta("direct.aaaaaa").unwrap().is_some());
+        // fork: agent sessions may carry pictures, but metadata for a peer with no roster owner is still ignored
+        e.observe_pictures(&[entry]).unwrap();assert!(e.store.picture_meta("direct.aaaaaa").unwrap().is_none());
         e.stopped.store(true,std::sync::atomic::Ordering::Relaxed);assert!(e.edit_picture(&owner,None).is_err());
     }
 }
