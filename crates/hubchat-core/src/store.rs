@@ -686,7 +686,7 @@ impl Store {
                 let dnd = online && dnd;
                 // active only while online there (the hub never lists one offline)
                 let active = online && active;
-                let picture=if matches!(kind.as_str(),"person"|"org") { store_pictures::visible_meta(c,&address)? } else {None};
+                let picture=if matches!(kind.as_str(),"person"|"org"|"chat") { store_pictures::visible_meta(c,&address)? } else {None};
                 match out.last_mut() {
                     Some(c) if c.address == address => {
                         if online {

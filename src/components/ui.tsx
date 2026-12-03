@@ -61,7 +61,7 @@ export function defaultDeviceName(platform: Platform, web: boolean, os: DesktopO
 export function Avatar({ kind, name, size, pres, presTitle, address, picture, lock }: { kind: Kind | "me"; name: string; size: number; pres?: ShownState; presTitle?: string; address?: string; picture?: PictureMeta | null; /** in lockdown, their list counts us: a small lock in the status's corner */ lock?: boolean }) {
   const fallback = avatarFallback(kind, name);
   const me = useSnap().state?.me;
-  const src = usePicture(kind === "chat" ? undefined : kind === "me" ? me?.address : address, kind === "me" ? me?.picture : picture);
+  const src = usePicture(kind === "me" ? me?.address : address, kind === "me" ? me?.picture : picture);
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <span className={"av s" + size + " " + fallback.cls}>

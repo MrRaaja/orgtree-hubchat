@@ -29,7 +29,7 @@ import { useSnap } from "../lib/store";
 /** The DM list's avatar at text size: the same picture, kind colours and shape. */
 function MarkAvatar({ kind, name, address, picture }: { kind: Kind | "me"; name: string; address: string; picture: PictureMeta | null | undefined }) {
   const fallback = avatarFallback(kind, name);
-  const src = usePicture(kind === "chat" ? undefined : address, picture);
+  const src = usePicture(address, picture);
   const [failed, setFailed] = useState<string | null>(null);
   const shown = src && src !== failed ? src : null;
   return (

@@ -69,7 +69,7 @@ impl Engine {
         let owner=self.me.address();
         let mut changed=false;
         for e in entries {
-            if matches!(e.kind.as_str(),"person"|"org") {
+            if matches!(e.kind.as_str(),"person"|"org"|"chat") {
                 if let Some(p)=&e.picture {
                     let mut p=p.clone();
                     p.picture_owner=if e.slug==owner {None} else {e.picture_owner.clone()};
@@ -336,14 +336,14 @@ mod tests {
         e.reconcile_picture(&b,false).await.unwrap();
     }
     #[tokio::test]
-    async fn picture_linked_device_fetches_without_minting_and_chat_metadata_is_ignored() {
+    async fn picture_linked_device_fetches_without_minting_and_chat_metadata_is_kept() {
         let e=engine();let owner=e.me.address();let image=image();
         let (h,proof)=hub(vec![serde_json::json!({"picture":image}),serde_json::json!({"picture":image})]).await;
         e.reconcile_picture(&h,true).await.unwrap();
         assert_eq!(proof.await.unwrap()[1].1["picture"]["revision"],image.meta.revision);
         assert_eq!(e.store.picture(&owner).unwrap(),Some(image.clone()));
         let entry:crate::hub::RosterEntry=serde_json::from_value(serde_json::json!({"slug":"direct.aaaaaa","kind":"chat","picture":image.meta})).unwrap();
-        e.observe_pictures(&[entry]).unwrap();assert!(e.store.picture_meta("direct.aaaaaa").unwrap().is_none());
+        e.observe_pictures(&[entry]).unwrap();assert!(e.store.picture_meta("direct.aaaaaa").unwrap().is_some());
         e.stopped.store(true,std::sync::atomic::Ordering::Relaxed);assert!(e.edit_picture(&owner,None).is_err());
     }
 }
