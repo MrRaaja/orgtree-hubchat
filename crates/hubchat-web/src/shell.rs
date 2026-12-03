@@ -599,6 +599,10 @@ impl Shell {
                 self.store.set_meta("profile.about", about.trim()).map_err(s)?;
                 unit(self.engine()?.set_profile(name.trim(), about.trim()).await)
             }
+            "hc_agent_map" => {
+                let peer: String = arg(args, "peer")?;
+                out(self.engine()?.agent_map(&peer).await.map_err(s)?)
+            }
             "hc_picture" => {
                 let peer: String = arg(args, "peer")?;
                 out(self.engine()?.picture(&peer).await.map_err(s)?)

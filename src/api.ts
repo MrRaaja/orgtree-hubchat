@@ -295,6 +295,10 @@ export interface ChatSummary {
   first_question?: string | null;
 }
 
+/** Fork feature: an agent session's subagents (GET /api/x/agent-map on the hub). Times are Unix seconds. */
+export interface AgentMapAgent { id: string; description: string; type?: string | null; model?: string | null; status: "running" | "done" | "stopped"; started?: number | null; ended?: number | null; seconds?: number | null; tokens?: number | null; output_tokens?: number | null; background?: boolean; task?: string }
+export interface AgentMapData { version: number; updated: number; session: { name: string; folder?: string; model?: string | null; context_tokens?: number | null; started?: number | null; last?: number | null; active?: boolean }; agents: AgentMapAgent[] }
+
 /** A directory row: one address merged across every hub that lists it. */
 export interface Contact {
   address: string;
@@ -560,6 +564,7 @@ export const makeApi = ({ invoke, listen, mediaUrl }: Transport) => ({
   recoverySaved: () => invoke<void>("hc_recovery_saved"),
   setProfile: (name: string, about: string) => invoke<void>("hc_set_profile", { name, about }),
   picture: (peer: string) => invoke<PictureRecord | null>("hc_picture", { peer }),
+  agentMap: (peer: string) => invoke<AgentMapData | null>("hc_agent_map", { peer }),
   picturePreview: (data: string) => invoke<{ data: string; width: number; height: number }>("hc_picture_preview", { data }),
   setPicture: (owner: string, data: string | null, crop?: PictureCrop) => invoke<PictureRecord>("hc_set_picture", { owner, data, crop }),
   setReadReceipts: (on: boolean) => invoke<void>("hc_set_read_receipts", { on }),

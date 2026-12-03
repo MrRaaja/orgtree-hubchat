@@ -254,6 +254,12 @@ pub async fn hc_set_profile(name: String, about: String) -> R<()> {
 }
 
 #[tauri::command]
+pub async fn hc_agent_map(peer:String) -> R<Option<serde_json::Value>> {
+    let e=engine()?;
+    on_core(async move { e.agent_map(&peer).await.map_err(s) }).await
+}
+
+#[tauri::command]
 pub async fn hc_picture(peer:String) -> R<Option<hubchat_core::pictures::PictureRecord>> {
     let e=engine()?;
     on_core(async move { e.picture(&peer).await.map_err(s) }).await

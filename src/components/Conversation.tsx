@@ -28,6 +28,7 @@ import { refreshKey, useRestoredRefreshState, useRefreshState } from "../lib/ref
 import { HubHelpLink } from "./HubHelp";
 import { HubChip, routeLabel, routeVia } from "./HubPicker";
 import { MessageView } from "./MessageView";
+import { AgentMapButton } from "./AgentMap";
 import { Addr, KindChip, KindGlyph, NoteCard, PeerAvatar, PresText, pressKeys, useIsWindowsDesktop, useNow, usePlatform, useSeenTick } from "./ui";
 
 const GROUP_GAP = 5 * 60000;
@@ -643,6 +644,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
                 <span className="s">{p.state === "disconnected" ? <Icon name="cloud_off" /> : null}{p.short}{viaLabel && hubs.length > 1 ? " · " + viaLabel : ""}</span>
               </div>
             </div>
+            {kind === "chat" ? <AgentMapButton peer={peer} /> : null}
             <button className="icon-btn" onClick={onMenu} aria-label="More"><Icon name="more_vert" /></button>
           </div>
         )}
@@ -676,6 +678,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
               : via ? <><span className={"sep" + gone(parts.hub)} /><span className="chip hubchip" title={"Messages go through hub " + via.name}>via {via.name}</span></> : null}
           </div>
         </div>
+        {kind === "chat" ? <AgentMapButton peer={peer} /> : null}
         <button className="icon-btn" onClick={() => void refetchChat(peer)} title={REFETCH_LABEL} aria-label={REFETCH_LABEL}><Icon name="history" /></button>
         <button className="icon-btn" onClick={copyAddr} title="Copy address" aria-label="Copy address"><Icon name="copy" /></button>
         <button className={"icon-btn" + (infoOn ? " on" : "")} onClick={onContact} title="Contact info (Ctrl+I)" aria-label="Contact info" aria-pressed={!!infoOn}><Icon name="info" /></button>

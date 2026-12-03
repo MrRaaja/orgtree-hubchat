@@ -495,3 +495,32 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .nsess-models { display: flex; gap: 6px; margin-bottom: 16px; }
 .nsess-f { display: flex; justify-content: flex-end; gap: 8px; }
 .sheet .nsess { padding: 0 24px; }
+
+/* fork: agent map */
+.modal.amap-modal { width: min(880px, 94vw); }
+.amap-sub { color: var(--dim); font-size: 13px; margin: 0 0 16px; }
+.amap-note { color: var(--dim); font-size: 13px; padding: 8px 0; }
+.amap { display: grid; grid-template-columns: minmax(180px, 400px) minmax(220px, 1fr); gap: 0 40px; align-items: center; }
+.amap-root { position: relative; }
+.amap-root::after { content: ""; position: absolute; right: -20px; top: 50%; width: 20px; border-top: 2px solid var(--line); }
+.amap-kids { position: relative; display: flex; flex-direction: column; gap: 10px; padding-left: 20px; border-left: 2px solid var(--line); margin-left: -20px; }
+.amap-kid { position: relative; }
+.amap-kid::before { content: ""; position: absolute; left: -20px; top: 22px; width: 20px; border-top: 2px solid var(--line); }
+.amap-card { display: block; width: 100%; text-align: left; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink-strong); font: inherit; cursor: pointer; }
+.amap-card:hover, .amap-card.sel { border-color: var(--faint); background: var(--panel-3); }
+.amap-root .amap-card { cursor: default; }
+.amap-t { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.amap-m { color: var(--dim); font-size: 12.5px; margin: 3px 0 0 16px; }
+.amap-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.amap-dot.run { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.amap-dot.stop { background: var(--bad); }
+.amap-d { margin: 10px 0 2px 16px; font-size: 12.5px; color: var(--ink); display: flex; flex-direction: column; gap: 3px; }
+.amap-d b { color: var(--dim); font-weight: 600; margin-right: 4px; }
+.amap-task { margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: var(--panel); color: var(--dim); white-space: pre-wrap; max-height: 140px; overflow: auto; }
+.amap-pad { padding: 0 20px 8px; }
+@media (max-width: 640px) {
+  .amap { grid-template-columns: 1fr; gap: 0; }
+  .amap-root::after { right: auto; left: 18px; top: 100%; width: 0; height: 12px; border-top: 0; border-left: 2px solid var(--line); }
+  .amap-kids { margin: 12px 0 0 18px; padding-left: 18px; }
+  .amap-kid::before { left: -18px; width: 18px; }
+}
