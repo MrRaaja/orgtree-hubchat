@@ -533,3 +533,10 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .nsess-warn { display: flex; align-items: center; gap: 8px; margin: -6px 0 14px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 .nsess-warn .ic { width: 16px; height: 16px; flex: none; }
 .btn.primary.nsess-special-go { background: var(--bad); border-color: var(--bad); color: #fff; }
+
+/* fork: agent picture (contact info) */
+.apic { display: flex; flex-direction: column; gap: 8px; }
+.apic-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.apic-preview { position: relative; width: 96px; height: 96px; overflow: hidden; border-radius: 50%; border: 1px solid var(--line); }
+.apic-idea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--ink); }
+.apic-err { color: var(--bad, #e5484d); font-size: 12.5px; margin: 0; }

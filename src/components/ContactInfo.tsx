@@ -16,6 +16,7 @@ import { languageName } from "../lib/translation";
 import { Addr, KindChip, PeerAvatar, PresText, useNow, usePlatform } from "./ui";
 import { ContactFile } from "./ContactFile";
 import { blockEntry } from "./Block";
+import { AgentPicture } from "./AgentPicture";
 
 const ONLINE_NOTE = "“Online” means its Orgtree is connected to the hub — not that an agent is typing.";
 /** What busy means (Mail hub 2.3.0; user 2026-10-30), said while they are busy. */
@@ -105,6 +106,7 @@ export function ContactInfo({ peer, onClose, onShowMessage }: { peer: string; on
           {blurb ? <><div className="sec-h">About</div><div className="li"><Icon name="info" /><div className="t"><div className="t1" style={{ fontSize: 15, overflowWrap: "anywhere" }}>{blurb}</div></div></div></> : null}
           {language ? <><div className="sec-h">Language</div><div className="li"><Icon name="translate" /><div className="t"><div className="t1" style={{ fontSize: 15 }}>{language}</div></div></div></> : null}
           {c ? <><div className="sec-h">What this is</div><div className="li"><Icon name={k.icon} /><div className="t"><div className="t2" style={{ fontSize: 14, color: "var(--ink)" }}>{k.what}{kind === "org" ? " " + ONLINE_NOTE : ""}{stateNote ? " " + stateNote : ""}</div></div></div></> : null}
+          {c && kind === "chat" ? <AgentPicture peer={peer} c={c} android /> : null}
           <div className="sec-h">Reachable through</div>
           {ph.length ? ph.map((h) => (
             <div className="li" key={h.url}>
@@ -143,6 +145,7 @@ export function ContactInfo({ peer, onClose, onShowMessage }: { peer: string; on
             <div style={{ fontSize: 13, color: "var(--ink)" }}>{k.what}{kind === "org" ? <> <span className="dim">{ONLINE_NOTE}</span></> : null}{stateNote ? <> <span className="dim">{stateNote}</span></> : null}</div>
           </div>
         ) : null}
+        {c && kind === "chat" ? <AgentPicture peer={peer} c={c} /> : null}
         <div className="info-sec">
           <h4 aria-level={2}>Reachable through</h4>
           {ph.length ? ph.map((h) => (
