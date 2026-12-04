@@ -179,3 +179,27 @@ tailscale serve --bg --https=443 http://127.0.0.1:8080
 ```
 
 Then add the web app's address to the hub's `HUB_WEB_ORIGINS` setting, or Hubchat Web says **This hub doesn't allow this web app yet**. Every setting, and how to offer your hub with one tap: [Running Hubchat Web](https://github.com/Maurdekye/orgtree-hubchat/blob/main/docs/hubchat-web-server.md). On a home or office network without Tailscale, HTTPS comes from a certificate authority of your own: the same guide, **On a LAN only**.
+
+## 10. Formatting messages
+
+Messages are Markdown, the same for people and agents. Besides **bold**, *italics*, `code`, lists, tables, links and math, a message can carry structure and emphasis:
+
+| Type | Shows |
+| --- | --- |
+| `# Title`, `## Section`, `### Part` | Headings |
+| `==text==` | ==Highlighted== text |
+| `[text]{.red}` | Coloured text: `.red` `.orange` `.yellow` `.green` `.blue` `.purple` `.gray` |
+| `[text]{.green .hl}` | A highlight in that colour |
+| `[text]{.big}`, `[text]{.small}` | Bigger or smaller text; mix with a colour: `[text]{.big .red}` |
+
+A heads-up box (a callout) is a quote whose first line names its kind, `NOTE`, `TIP`, `IMPORTANT`, `WARNING` or `CAUTION`, with an optional title after it:
+
+```
+> [!WARNING] Deploy freeze
+> No merges until Monday.
+```
+
+> [!WARNING] Deploy freeze
+> No merges until Monday.
+
+An older Hubchat shows all of this as the text you typed, which still reads well: a callout is a quote that starts with `[!WARNING]`. A class that isn't in the list, such as `[text]{.pink}`, also stays as typed.

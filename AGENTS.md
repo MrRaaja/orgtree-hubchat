@@ -1,5 +1,19 @@
 # Hubchat development invariants
 
+- 2026-12-04: Claude usage limits (5-hour, weekly, per-model weekly e.g. Fable) travel as the
+  about line of the hub identity `claude-usage`, set by `tools/claude-usage/claude_usage.py` (Claude
+  Code statusLine; source the usage endpoint with Claude Code's token, read only, never refreshed or
+  logged; fallback the status-line `rate_limits`). The line ends in `[hcu1 t:.. key:pct:resets ..]`,
+  read only from contacts named `claude-usage` (`src/lib/usage.ts`); no messages. Shown as the
+  desktop title-bar pill (no-drag) and Settings › Claude usage; a reset window is hidden.
+  docs/usage-limits.md [decided: user 2026-12-04 10:24Z; tests: tools/usage.test.ts,
+  tools/claude-usage/test_claude_usage.py, tools/proof-usage.mjs]
+- 2026-12-04: Rich messages: callouts (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION] title`), `==highlight==`
+  and `[text]{.red .hl .big}` spans from a CLOSED class list (`src/lib/rich.ts` `SPAN_CLASSES`; an
+  unknown class leaves the span as typed). Body text only, no format change: a stock Hubchat shows the
+  typed text. Colours are theme tokens (`--rx-*`, every theme scope), never free colours or a style
+  attribute; the sanitizer gained only `mark`. docs/rich-messages.md [overnight task, Itamar's idea;
+  tests: tools/rich.test.ts, tools/proof-rich.mjs]
 - 2026-11-29: A person's profile, newest per field, on every device
   (`engine_profile.rs`; hub 2.6.1 `profile_at`). Fields keep set times
   (`profile.name_at`/`about_at`, `language.at`), stamped only when an edit
