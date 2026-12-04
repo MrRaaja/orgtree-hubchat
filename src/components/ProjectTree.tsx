@@ -1,10 +1,11 @@
 // Fork feature (MrRaaja): agent sessions grouped by project in the chat list.
 // An agent named "<project>-<task>" nests under the agent named "<project>". A top-level agent row gets a "+"
 // that asks that agent, in a normal message, to start another session for its project (hub-session on its machine).
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { newId } from "../api";
 import { Icon } from "../lib/icons";
 import { displayName, kindOf } from "../lib/peers";
+import { mainOf, merged, type Agent, type Choices } from "../lib/groups";
 const isSession = (c: Parameters<typeof kindOf>[0]) => kindOf(c) === "chat";
 import { getSnap, submitOutgoing } from "../lib/store";
 import { Modal, ModalHead, usePlatform } from "./ui";
@@ -25,23 +26,74 @@ export function useCollapsed() {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => collapsed);
 }
 
-/** Orders rows so each project's sessions follow their project agent (the group sits where its newest chat is). */
-export function projectTree<R extends { peer: string }>(rows: R[], closed: Set<string>): TreeRow<R>[] {
+// ---- what the user dragged, kept in localStorage (this device only)
+const CKEY = "hubchat.fork.groups";
+const csubs = new Set<() => void>();
+let choices: Choices = (() => { try { return JSON.parse(localStorage.getItem(CKEY) || "{}") as Choices; } catch { return {}; } })();
+function setChoices(next: Choices) {
+  choices = next;
+  try { localStorage.setItem(CKEY, JSON.stringify(next)); } catch { /* private mode: keep it in memory */ }
+  csubs.forEach((f) => f());
+}
+export function useChoices() {
+  return useSyncExternalStore((f) => { csubs.add(f); return () => csubs.delete(f); }, () => choices);
+}
+function agentsNow(peers: string[]): Agent[] {
   const snap = getSnap();
-  const name = (r: R) => displayName(snap.byAddr.get(r.peer), r.peer).toLowerCase();
-  const agents = rows.filter((r) => isSession(snap.byAddr.get(r.peer)));
-  const parentOf = new Map<string, R>();
-  for (const r of agents) {
-    const n = name(r);
-    let best: R | undefined;
-    for (const p of agents) {
-      const pn = name(p);
-      if (p !== r && n.startsWith(pn + "-") && (!best || pn.length > name(best).length)) best = p;
-    }
-    if (best) parentOf.set(r.peer, best);
-  }
-  // one level only: a session's own sessions show under the same project agent
-  const top = (r: R): R => { let p = r; const seen = new Set<string>(); while (parentOf.has(p.peer) && !seen.has(p.peer)) { seen.add(p.peer); p = parentOf.get(p.peer)!; } return p; };
+  return peers.filter((p) => isSession(snap.byAddr.get(p))).map((peer) => ({ peer, name: displayName(snap.byAddr.get(peer), peer), blurb: snap.byAddr.get(peer)?.blurb || "" }));
+}
+
+/** The chat menu's grouping entries for an agent session. */
+export function groupEntries(peer: string) {
+  if (!isSession(getSnap().byAddr.get(peer))) return [];
+  const forget = () => { const next = { ...choices }; delete next[peer]; setChoices(next); };
+  return [
+    { label: "Move out of group", icon: "close" as const, run: () => setChoices({ ...choices, [peer]: "-" }) },
+    ...(choices[peer] ? [{ label: "Group automatically", icon: "history" as const, run: forget }] : []),
+  ];
+}
+
+/** Drag an agent's row onto another to put both under one main agent. Pointer events, not HTML drag and
+ *  drop: Tauri takes native drops for files, so the page never gets them on Windows. */
+export function useRowDrag(peers: string[], on: boolean) {
+  const [drag, setDrag] = useState<{ from: string; over: string | null } | null>(null);
+  const dragged = useRef(false);
+  const start = (from: string) => (e: ReactPointerEvent) => {
+    dragged.current = false;
+    if (!on || e.button !== 0 || !isSession(getSnap().byAddr.get(from)) || (e.target as Element).closest("button")) return;
+    const x = e.clientX, y = e.clientY;
+    let over: string | null = null;
+    const move = (m: PointerEvent) => {
+      if (!dragged.current && Math.hypot(m.clientX - x, m.clientY - y) < 6) return;
+      dragged.current = true;
+      m.preventDefault();
+      const hit = document.elementFromPoint(m.clientX, m.clientY)?.closest("[data-peer]")?.getAttribute("data-peer") ?? null;
+      over = hit && hit !== from && isSession(getSnap().byAddr.get(hit)) ? hit : null;
+      setDrag({ from, over });
+    };
+    const end = (u: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      setDrag(null);
+      if (u.type === "pointerup" && dragged.current && over) setChoices(merged(agentsNow(peers), choices, from, over));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+  /** true once for the click that ends a drag: it must not open the chat */
+  const wasDrag = () => { const d = dragged.current; dragged.current = false; return d; };
+  return { drag, start, wasDrag };
+}
+
+/** Orders rows so each project's sessions follow their project agent (the group sits where its newest chat is). */
+export function projectTree<R extends { peer: string }>(rows: R[], closed: Set<string>, chosen: Choices = choices): TreeRow<R>[] {
+  const snap = getSnap();
+  const mains = mainOf(agentsNow(rows.map((r) => r.peer)), chosen);
+  const byPeer = new Map(rows.map((r) => [r.peer, r]));
+  const parentOf = mains;
+  const top = (r: R): R => byPeer.get(mains.get(r.peer) ?? r.peer) ?? r;
   const kids = new Map<string, R[]>();
   for (const r of rows) if (parentOf.has(r.peer)) { const t = top(r).peer; kids.set(t, [...(kids.get(t) || []), r]); }
   const out: TreeRow<R>[] = [];
@@ -54,7 +106,7 @@ export function projectTree<R extends { peer: string }>(rows: R[], closed: Set<s
     const open = !closed.has(head.peer);
     out.push({ row: head, depth: 0, head: isSession(snap.byAddr.get(head.peer)), kids: ks.length, open });
     const full = (r: R) => displayName(snap.byAddr.get(r.peer), r.peer);
-    if (open) for (const k of ks) out.push({ row: k, depth: 1, head: false, kids: 0, open: true, label: full(k).slice(full(head).length + 1) || undefined });
+    if (open) for (const k of ks) out.push({ row: k, depth: 1, head: false, kids: 0, open: true, label: full(k).toLowerCase().startsWith(full(head).toLowerCase() + "-") ? full(k).slice(full(head).length + 1) || undefined : undefined });
   }
   return out;
 }

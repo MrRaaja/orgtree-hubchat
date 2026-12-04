@@ -13,7 +13,7 @@ import { needsAnswerLabel, rowClick } from "../lib/asks";
 import { markReadEntry } from "../lib/markread";
 import { REFETCH_LABEL, refetchChat } from "../lib/refetch";
 import { Addr, KindGlyph, PeerAvatar, Tick, pressKeys, usePlatform } from "./ui";
-import { NewSessionDialog, projectTree, toggleProject, useCollapsed } from "./ProjectTree";
+import { NewSessionDialog, groupEntries, projectTree, toggleProject, useChoices, useCollapsed, useRowDrag } from "./ProjectTree";
 
 export type ChatFilter = "all" | "agents" | "people";
 
@@ -64,6 +64,7 @@ export function chatMenu(e: ReactMouseEvent, peer: string, onOpen: (peer: string
       ...(unreadCount > 0 ? [markReadEntry(peer)] : []),
       { label: REFETCH_LABEL, icon: "history" as const, run: () => void refetchChat(peer) },
       { label: "Close DM", icon: "close" as const, run: () => onCloseDm(peer) },
+      ...groupEntries(peer),
     ] : []),
     "sep",
     // Block / Unblock (Mail hub 2.6.0), as the chat's header menu offers it
@@ -85,11 +86,13 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
   // a phone's long-press (the WebView's contextmenu) may be followed by the click of the lift: it must not open the chat
   const pressedAt = useRef(0);
   const closed = useCollapsed();
+  const chosen = useChoices();
+  const { drag, start, wasDrag } = useRowDrag(rows.map((r) => r.peer), platform !== "android");
   const [newFor, setNewFor] = useState<string | null>(null);
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
     <>
-      {projectTree(rows, closed).map((t) => {
+      {projectTree(rows, closed, chosen).map((t) => {
         const c = t.row;
         const ct = snap.byAddr.get(c.peer);
         const name = t.label ?? displayName(ct, c.peer);
@@ -102,7 +105,7 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
         else if (m.outgoing) prev = <><Tick m={m} /><span className="you">You:</span><span className="t" dir="auto">{preview(m)}</span></>;
         else prev = <>{m.kind === "question" ? <span className="q">Question ·</span> : null}{m.kind === "question" ? " " : null}<span className="t" dir="auto">{preview(m)}</span></>;
         return (
-          <div key={c.peer} className={"crow" + (t.depth ? " child" : "") + (selected === c.peer ? " sel" : "") + (c.unread ? " unread" : "") + (c.needs_answer ? " asks" : "")} onClick={() => { if (Date.now() - pressedAt.current <= PRESS_CLICK_MS) return; const go = rowClick(c, !!onShowQuestion); if (go.to === "question") onShowQuestion?.(c.peer, go.id); else onOpen(c.peer); }} role="button" tabIndex={0}
+          <div key={c.peer} className={"crow" + (t.depth ? " child" : "") + (selected === c.peer ? " sel" : "") + (c.unread ? " unread" : "") + (c.needs_answer ? " asks" : "") + (drag?.from === c.peer ? " dragging" : "") + (drag?.over === c.peer ? " droptarget" : "")} data-peer={c.peer} onPointerDown={start(c.peer)} onClick={() => { if (wasDrag()) return; if (Date.now() - pressedAt.current <= PRESS_CLICK_MS) return; const go = rowClick(c, !!onShowQuestion); if (go.to === "question") onShowQuestion?.(c.peer, go.id); else onOpen(c.peer); }} role="button" tabIndex={0}
             onContextMenu={(e) => { if (platform === "android") pressedAt.current = Date.now(); chatMenu(e, c.peer, onOpen, onInfo, "Open", onCloseDm, c.unread); }}
             onKeyDown={pressKeys(() => onOpen(c.peer))}>
             <PeerAvatar address={c.peer} c={ct} hubs={hubs} size={platform === "android" ? 52 : 44} dm />
