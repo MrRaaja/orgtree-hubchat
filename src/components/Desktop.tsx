@@ -130,6 +130,12 @@ export function Desktop() {
   // the right-click menus' "Contact info": that chat, with its panel
   const contactInfo = useCallback((peer: string) => open(peer, true), [open]);
   const settings = (tab: SetTab) => setOv({ k: "settings", tab });
+  // the title bar's usage pill (Usage.tsx openSettingsAt) lives outside this layout
+  useEffect(() => {
+    const on = (e: Event) => setOv({ k: "settings", tab: (e as CustomEvent<SetTab>).detail });
+    window.addEventListener("hc-open-settings", on);
+    return () => window.removeEventListener("hc-open-settings", on);
+  }, []);
   // a hubchat:// link the system opened us with: a signed-in device's (role
   // give) is joined; a new device's (role take) is approved here
   // Scan setup code opens the org's chat when it's done

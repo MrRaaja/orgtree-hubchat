@@ -107,3 +107,13 @@
 .lk .probe-card { align-items: center; }
 .lk .probe-card .btn { margin-left: auto; }
 .lk-acts { display: flex; gap: 8px; margin-top: 18px; }
+/* Claude usage pill (docs/usage-limits.md): a no-drag island like the version label */
+.titlebar .tb-usage { -webkit-app-region: no-drag; app-region: no-drag; align-self: center; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 22px; margin: 0 4px; padding: 0 8px; border: 1px solid var(--line-soft); border-radius: 11px; background: transparent; color: var(--dim); font: 500 11px/1 var(--font); font-variant-numeric: tabular-nums; cursor: default; }
+.titlebar .tb-usage:hover { background: var(--panel-2); color: var(--ink-strong); }
+.titlebar .tb-usage.lvl-warn { border-color: var(--warn); color: var(--warn); }
+.titlebar .tb-usage.lvl-full { border-color: var(--bad); color: var(--bad); }
+.titlebar .tb-usage.stale { opacity: .6; }
+.tb-usage-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+.tb-usage-bars i { display: block; width: 3px; border-radius: 1px; background: var(--sky); }
+.tb-usage-bars i.lvl-warn { background: var(--warn); }
+.tb-usage-bars i.lvl-full { background: var(--bad); }
