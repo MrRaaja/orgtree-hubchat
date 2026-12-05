@@ -25,7 +25,34 @@ impl Store {
             _ => Err(Error::Invalid("Notification reply target changed".into())),
         }
     }
+    /// Where a notification of message `id` belongs, read in ONE step when it is about to be shown: the chat the
+    /// message lies in now, and for a thread the conversation it is of (`Thread.of`; empty for a plain chat).
+    /// `peer` is the chat the message came into. A notification can be shown later than its message came (it
+    /// waits for a translation): if the thread went meanwhile, the message has moved to the main conversation,
+    /// and its notification is of that chat, never of a thread that took the name since (review 2026-12-04:
+    /// the word was read by the chat's key at display time). A message in a thread's chat belongs to the thread
+    /// that is there: when a thread goes, its messages leave that chat in the same transaction.
+    pub fn notice_target(&self, id: &str, peer: &str) -> Result<(String, String)> {
+        self.with(|c| {
+            let now: Option<String> = c.query_row("SELECT peer FROM messages WHERE id=?", [id], |r| r.get(0)).optional()?;
+            // (a message that is not here any more: no conversation can be proven for it)
+            let Some(now) = now else { return Ok((peer.to_owned(), String::new())) };
+            let of = match crate::chat::split(&now) {
+                (contact, Some(thread)) => super::store_threads::of(c, contact, thread)?.unwrap_or_default(),
+                _ => String::new(),
+            };
+            Ok((now, of))
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn queue_notification_reply(&self, owner: &str, id: &str, peer: &str, body: &str) -> Result<bool> {
+        self.queue_notification_reply_of(owner, id, peer, body, None)
+    }
+
+    /// `of`: the conversation the answered notification was of (`notice_target`), carried by the shell from the
+    /// notification itself through its saved work (Android). A thread's reply without it is refused.
+    pub(crate) fn queue_notification_reply_of(&self, owner: &str, id: &str, peer: &str, body: &str, of: Option<&str>) -> Result<bool> {
         if owner.is_empty() || peer.is_empty() || owner == peer || body.trim().is_empty()
             || uuid::Uuid::parse_str(id).is_err() {
             return Err(Error::Invalid("This notification reply is empty or invalid.".into()));
@@ -41,8 +68,29 @@ impl Store {
             }
             let consumed = tx.execute("INSERT OR IGNORE INTO notification_replies(id) VALUES(?)", [id]).map_err(db)?;
             if consumed == 0 { return Ok(false); }
+            // A reply to a thread's notification is a message of that thread: it keeps the hubs that hold the
+            // thread now and their ids, as every queued thread message does (`messages.thread_ids`), or the send
+            // worker could never send it. A thread that is gone takes no reply (review 2026-12-04, HC-13).
+            let thread_ids: Option<String> = match crate::chat::split(peer) {
+                (contact, Some(thread)) => {
+                    let ids = if crate::chat::valid_thread(thread) { super::store_threads::ids_json(&tx, contact, thread).map_err(db)? } else { "{}".to_owned() };
+                    if ids == "{}" {
+                        return Err(Error::Invalid(crate::chat::THREAD_GONE.into()));
+                    }
+                    // ...and only into the conversation the notification was of: the reply is typed later, and
+                    // its saved work may run later still; the thread may have gone and another taken its name
+                    // meanwhile (review 2026-12-04). The shell carries the word from the notification that was
+                    // answered (`of`). A thread's reply without one is not admitted: nothing proves which
+                    // conversation it was written for, and no guess stands in for it.
+                    if of.is_none_or(|o| o.is_empty()) || super::store_threads::of(&tx, contact, thread).map_err(db)?.as_deref() != of {
+                        return Err(Error::Invalid(crate::chat::THREAD_CHANGED.into()));
+                    }
+                    Some(ids)
+                }
+                _ => None,
+            };
             let at = now();
-            tx.execute("INSERT INTO messages(id,peer,outgoing,body,sent_at,created_at,state) VALUES(?,?,1,?,?,?,'queued')", params![id, peer, body, at, at]).map_err(db)?;
+            tx.execute("INSERT INTO messages(id,peer,outgoing,body,sent_at,created_at,state,thread_ids) VALUES(?,?,1,?,?,?,'queued',?)", params![id, peer, body, at, at, thread_ids]).map_err(db)?;
             show_local_outgoing(&tx, peer, &at).map_err(db)?;
             tx.commit().map_err(db)?;
             Ok(true)

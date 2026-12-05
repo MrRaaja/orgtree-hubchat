@@ -5,10 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Message } from "../api";
 import { Icon } from "../lib/icons";
 import { displayName, kindOf } from "../lib/peers";
-import { getSnap, useSendRoute, useSnap } from "../lib/store";
+import { getSnap, refreshThreads, useSendRoute, useSnap } from "../lib/store";
 import { closeDm, openDm } from "../lib/dm";
 import { useNavigationIntent } from "../lib/navigationIntent";
-import { chatLinkTarget } from "../lib/chatlink";
+import { chatLinkGo } from "../lib/chatlink";
+import { contactOf, isLeftover, threadOf } from "../lib/chatkey";
+import { findThread, leaveClosedThread, THREAD_NOT_HERE } from "../lib/threads";
+import { chatLinkHere, hasChat, newThreadEntry, setThreadOpen, useDraftStart, useThreadDraft } from "../lib/threadui";
 import { useLauncherTheme } from "../lib/shortcutAvatars";
 import { installKeyboardImages } from "../lib/keyboardImages";
 import { startTake, useActive, useForeground, useLastChat, useMessage, usePendingLink, useReadTracking } from "../lib/visibility";
@@ -69,6 +72,9 @@ export function Chats({ go, close, showQuestion }: { go: (s: Scr) => void; close
   const [q, setQ] = useState("");
   const [searching, setSearching] = useState(false);
   const { rows, total } = useFilteredChats(filter, q, null);
+  // a thread is being named in the list: New chat steps aside (review 2026-12-04, @threads-neon: with the draft
+  // row at the list's bottom edge the button lay over the row's own button)
+  const drafting = !!useThreadDraft();
   const f = (k: ChatFilter, label: string) => <button className={"fchip" + (filter === k ? " on" : "")} onClick={() => setFilter(k)}>{label}</button>;
   return (
     <>
@@ -91,11 +97,11 @@ export function Chats({ go, close, showQuestion }: { go: (s: Scr) => void; close
       <RecoveryBanner onShow={() => go({ s: "set", tab: "recovery" })} />
       <div className="fchips">{f("all", "All")}{f("agents", "Agents")}{f("people", "People")}</div>
       <div className="scr-body" role="main">
-        {!total ? <EmptyChats onNew={() => go({ s: "newchat" })} />
+        {!total && !rows.length ? <EmptyChats onNew={() => go({ s: "newchat" })} />
           : rows.length ? <><ChatRows rows={rows} selected={null} onOpen={(p) => go({ s: "conv", p })} onInfo={(p) => go({ s: "info", p })} onCloseDm={close} onShowQuestion={showQuestion} /><div style={{ height: 90 }} /></>
           : <div className="empty"><b>No chats match</b>To reach someone new, use New chat and type their address.</div>}
       </div>
-      <button className="fab" onClick={() => go({ s: "newchat" })} aria-label="New chat"><Icon name="new_chat" />New chat</button>
+      {drafting ? null : <button className="fab" onClick={() => go({ s: "newchat" })} aria-label="New chat"><Icon name="new_chat" />New chat</button>}
     </>
   );
 }
@@ -115,14 +121,16 @@ function NewChatScreen({ back, open, dir }: { back: () => void; open: (a: string
 function MsgInfoScreen({ id, peer, back }: { id: string; peer: string; back: () => void }) {
   const m = useMessage(id, peer);
   const snap = useSnap();
-  const c = snap.byAddr.get(peer);
+  // the message's `peer` is its chat's key: who it is with is the key's contact (lib/chatkey.ts)
+  const contact = contactOf(peer);
+  const c = snap.byAddr.get(contact);
   const noop = useCallback(() => {}, []);
   return (
     <>
       <div className="appbar flat"><button className="icon-btn" onClick={back} aria-label="Back"><Icon name="back" /></button><div className="title">Message info</div></div>
       <div className="scr-body">
         {m ? <>
-          <div style={{ padding: "14px 12px 4px" }}><MessageView m={m} first peerName={displayName(c, peer)} peerKind={kindOf(c)} quoted={undefined} hover={false} mentionOpen={false} onReply={noop} onInfo={noop} onDelete={noop} onJump={noop} onOpenAddr={noop} /></div>
+          <div style={{ padding: "14px 12px 4px" }}><MessageView m={m} first peerName={displayName(c, contact)} peerKind={kindOf(c)} quoted={undefined} hover={false} mentionOpen={false} onReply={noop} onInfo={noop} onDelete={noop} onJump={noop} onOpenAddr={noop} /></div>
           <MessageInfoBody m={m} />
         </> : <div className="empty">This message is no longer on this device.</div>}
       </div>
@@ -136,7 +144,12 @@ export function ConvMenu({ peer, onContact, onClose, onCloseDm }: { peer: string
   const route = useSendRoute(peer);
   const unread = snap.chats.find((x) => x.peer === peer)?.unread ?? 0;
   const [hubSheet, setHubSheet] = useState(false);
-  if (hubSheet && route) return <HubSheet peer={peer} route={route} who={displayName(snap.byAddr.get(peer), peer)} onClose={onClose} />;
+  // `peer` is the chat's key (docs/threads.md): Mark read, Re-fetch and the hub picker act on that chat; the mention,
+  // "New thread…" and Block are its CONTACT's; a thread adds its own Close or Reopen
+  const contact = contactOf(peer);
+  const thread = findThread(snap.threads, peer);
+  const fresh = newThreadEntry(contact, snap.byAddr.get(contact), snap.state?.hubs || []);
+  if (hubSheet && route) return <HubSheet peer={peer} route={route} who={displayName(snap.byAddr.get(contact), contact)} onClose={onClose} />;
   return (
     <>
       <div className="sheet-scrim" onClick={onClose} />
@@ -144,11 +157,14 @@ export function ConvMenu({ peer, onContact, onClose, onCloseDm }: { peer: string
         <div className="grip" />
         <button className="mi" role="menuitem" onClick={onContact}><Icon name="info" />Contact info</button>
         {hasChoice(route) ? <button className="mi" role="menuitem" onClick={() => setHubSheet(true)}><Icon name="dns" />Send through…<span className="s">{routeLabel(route, snap.state?.hubs || []).replace(/^via /, "")}</span></button> : null}
-        <button className="mi" role="menuitem" onClick={() => { onClose(); void copyText(mentionWireToken(peer), "Mention copied"); }}><Icon name="copy" />Copy mention</button>
+        <button className="mi" role="menuitem" onClick={() => { onClose(); void copyText(mentionWireToken(contact), "Mention copied"); }}><Icon name="copy" />Copy mention</button>
+        {/* off, it says why under its name: a phone has no hover for a title (as Contact info does) */}
+        <button className="mi" role="menuitem" disabled={fresh.disabled} title={fresh.title} onClick={() => { onClose(); fresh.run(); }}><Icon name="thread" />{fresh.label}{fresh.disabled && fresh.title ? <span className="s mi-why">{fresh.title}</span> : null}</button>
+        {thread ? <button className="mi" role="menuitem" onClick={() => { onClose(); void setThreadOpen(thread, !thread.open); }}><Icon name={thread.open ? "check_circle" : "restart"} />{thread.open ? "Close thread" : "Reopen thread"}</button> : null}
         {unread > 0 ? <button className="mi" role="menuitem" onClick={() => { onClose(); void markChatRead(peer); }}><Icon name="done_all" />{MARK_READ_LABEL}</button> : null}
-        <button className="mi" role="menuitem" onClick={() => { onClose(); void refetchChat(peer); }}><Icon name="history" />{REFETCH_LABEL}</button>
+        {isLeftover(threadOf(peer) ?? "") ? null : <button className="mi" role="menuitem" onClick={() => { onClose(); void refetchChat(peer); }}><Icon name="history" />{REFETCH_LABEL}</button>}
         <button className="mi" role="menuitem" onClick={onCloseDm}><Icon name="close" />Close DM</button>
-        {(() => { const b = blockEntry(peer, snap.byAddr.get(peer), snap.state?.hubs || []); return <button className={"mi" + (b.bad ? " bad" : "")} role="menuitem" disabled={b.disabled} title={b.title} onClick={() => { onClose(); b.run(); }}><Icon name="block" />{b.label}</button>; })()}
+        {(() => { const b = blockEntry(contact, snap.byAddr.get(contact), snap.state?.hubs || []); return <button className={"mi" + (b.bad ? " bad" : "")} role="menuitem" disabled={b.disabled} title={b.title} onClick={() => { onClose(); b.run(); }}><Icon name="block" />{b.label}</button>; })()}
       </div>
     </>
   );
@@ -214,6 +230,16 @@ export function Android() {
       commitStack([{ s: "chats" }]);
     }, current);
   }, [closeMenu, commitStack, intent]);
+  // "New thread…" puts its draft row in the chat list (user 2026-12-03 19:59Z): back to the list, whichever screen
+  // or menu asked for it
+  useDraftStart(() => {
+    intent.invalidate();
+    closeMenu();
+    if (stackRef.current.length === 1 && stackRef.current[0].s === "chats") return;
+    history.replaceState({ hc: 1 }, "");
+    setDir("back");
+    commitStack([{ s: "chats" }]);
+  });
   const parent = useCallback((st: Scr[]) => {
     if (stackRef.current !== st || (st.length === 1 && st[0].s === "chats")) return false;
     closeMenu();
@@ -294,8 +320,15 @@ export function Android() {
     const take = () => {
       if (document.visibilityState !== "visible") return;
       const current = intent.capture();
-      return api.takePendingChat().then((p) => {
+      return api.takePendingChat().then(async (p) => {
         if (!p || !current()) return false;
+        // a thread this device does not have opens nothing in its place (docs/threads.md): the catalog is read once
+        // more first, since the notification can arrive before the catalog's own event
+        if (threadOf(p) !== null && !hasChat(p)) {
+          await refreshThreads();
+          if (!current()) return false;
+          if (!hasChat(p)) { toast(THREAD_NOT_HERE); return true; }
+        }
         const t = stackRef.current[stackRef.current.length - 1];
         if (t.s !== "conv" || t.p !== p) go({ s: "conv", p });
         return true;
@@ -319,12 +352,24 @@ export function Android() {
   useSetupChat((p) => go({ s: "conv", p }));
   usePendingLink((input) => {
     if (isSetupLink(input)) { intent.invalidate(); startSetup(input); return; }
-    // a profile QR's chat link opens that chat; your own opens your profile
-    const to = chatLinkTarget(input, getSnap().state?.me?.address ?? "");
-    if (to !== null) {
-      if (!to) toast("That chat link doesn't name an address.");
-      else if (to === getSnap().state?.me?.address) go({ s: "set", tab: "profile" });
-      else go({ s: "conv", p: to });
+    // a profile QR's chat link opens that chat; your own opens your profile. A link may name a thread
+    // (docs/threads.md): one this device has opens; one it does not have opens nothing in its place, never the main
+    // conversation, and a line says the thread isn't here
+    // THREADS-TODO(hubchat-ui): the contact's entry is not brought into view in the list here (desktop searches for it)
+    const s = getSnap();
+    const link = chatLinkGo(input, s.state?.me?.address ?? "", hasChat);
+    if (link) {
+      if (link.go === "bad") toast("That chat link doesn't name an address.");
+      else if (link.go === "contact") {
+        // not here as far as this window knows: the catalog is read once more first (lib/threadui.ts `chatLinkHere`)
+        const current = intent.begin();
+        void chatLinkHere(input, s.state?.me?.address ?? "").then((again) => {
+          if (!current() || !again) return;
+          if (again.go === "chat") go({ s: "conv", p: again.key }); else toast(THREAD_NOT_HERE);
+        });
+      }
+      else if (link.key === s.state?.me?.address) go({ s: "set", tab: "profile" });
+      else go({ s: "conv", p: link.key });
       return;
     }
     const current = intent.begin();
@@ -358,6 +403,27 @@ export function Android() {
     setFileJump(first);
   }, [intent, closeMenu, commitStack]);
 
+  // A closed thread on top gives way to its contact's main conversation, which TAKES ITS PLACE in the stack (review
+  // 2026-12-04, @threads-neon HC-A2-6): pushed on top, Back returned to the closed thread, which pushed it again.
+  // The same for a link or a mention that opened a closed thread. lib/threads.ts `leaveClosedThread` decides.
+  const leaveClosed = useCallback((thread: string, contact: string) => {
+    const main: Scr = { s: "conv", p: contact };
+    const leave = () => {
+      const how = leaveClosedThread(stackRef.current, thread, main);
+      if (how.did === "back") back();
+      else if (how.did === "replace") {
+        intent.invalidate();
+        closeMenu();
+        setFileJump(null);
+        history.replaceState({ hc: how.stack.length }, "");
+        setDir("back");
+        commitStack(how.stack);
+      }
+    };
+    // the main conversation is opened first, as every chat is (`go`); a refusal still leaves the closed thread
+    void openDm(contact).then(leave, leave);
+  }, [back, intent, closeMenu, commitStack]);
+
   let screen;
   switch (top.s) {
     case "chats": screen = <Chats go={go} close={close} showQuestion={(p, id) => { go({ s: "conv", p }); setFileJump({ peer: p, id }); }} />; break;
@@ -366,13 +432,19 @@ export function Android() {
       const contact = () => go({ s: "info", p });
       return (
         <Shell dir={dir} k={"conv:" + p}>
-          <Conversation key={p} peer={p} showMessage={fileJump?.peer === p ? fileJump : null} onBack={back} onInfo={onInfo} onOpenAddr={openChat} onContact={contact} onMenu={() => openMenu(p)} onForward={onForward} />
+          <Conversation key={p} peer={p} showMessage={fileJump?.peer === p ? fileJump : null} onBack={back} onInfo={onInfo} onOpenAddr={openChat} onLeaveClosed={leaveClosed} onContact={contact} onMenu={() => openMenu(p)} onForward={onForward} />
           {menu === p ? <ConvMenu peer={p} onContact={contact} onClose={closeMenu} onCloseDm={() => close(p)} /> : null}
         </Shell>
       );
     }
     case "msginfo": screen = <MsgInfoScreen id={top.id} peer={top.p} back={back} />; break;
-    case "info": screen = <ContactInfo peer={top.p} onClose={back} onShowMessage={id => { back(); setFileJump({peer:top.p,id}); }} />; break;
+    // Contact info is the CONTACT's, also from one of its threads. "Show in chat" opens a file's message in its own
+    // chat (docs/threads.md): back to the conversation under this screen when that is the one, else that chat takes
+    // this screen's place, as the chat a forward went to does
+    case "info": screen = <ContactInfo peer={contactOf(top.p)} onClose={back} onShowMessage={(id, key) => {
+      const under = stack[stack.length - 2];
+      if (under?.s === "conv" && under.p === key) { back(); setFileJump({ peer: key, id }); } else forwarded({ peer: key, id });
+    }} />; break;
     case "newchat": screen = <NewChatScreen back={back} open={openChat} dir={() => go({ s: "directory" })} />; break;
     // back to the chat either way: sent, or given up
     case "forward": screen = <ForwardTo ids={top.ids} from={top.p} onClose={back} onDone={forwarded} />; break;

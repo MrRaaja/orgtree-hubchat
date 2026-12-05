@@ -21,7 +21,7 @@ function rig() {
   const changes = { n: 0 };
   const events: string[] = [];
   const deps: Deps = {
-    saveDraft: async (_p, body) => { events.push("draft"); drafts.push(body); },
+    saveDraft: async (m) => { events.push("draft"); drafts.push(m.body); },
     send: (m) => { events.push("send"); sends.push(m.id); const g = gate(); gates.push(g); return g.promise; },
     sentOk: async () => {},
     now: () => "2026-11-06T16:00:00Z",
@@ -167,4 +167,42 @@ test("OB10 while a local row holds a message, the recovery draft that is that sa
   assert.equal(o.holdsBody("p.abc", "again"), true, "a failed row still holds it (Discard restores it deliberately)");
   o.discard("m13");
   assert.equal(o.holdsBody("p.abc", "again"), false);
+});
+
+// Known issue 6 (Low; review 2026-12-04, @threads-neon HC-A3-1): a local row stayed visible under a thread that took
+// the name of the thread it was written in. Which rows the core is asked about, and that only one it keeps goes:
+//   - a failed row (the core rejected the send; its draft is what the core parks under what is left of the thread);
+//   - a row the core has stored that no read settled before the thread went (it would wait there for good);
+//   - never a send still on its way, a row of the thread that is there, or a row of a main conversation.
+test("a row of a removed thread leaves the window once the core keeps what it holds", async () => {
+  const r = rig();
+  const KEY = "acme.111111/plans";
+  for (const [id, peer, of] of [["rejected", KEY, "old"], ["only-here", KEY, "old"], ["stored", KEY, "old"], ["flying", KEY, "old"], ["current", KEY, "new"], ["main", "acme.111111", undefined]] as const)
+    r.o.submit(out(id, { peer, of }));
+  await Promise.resolve(); await Promise.resolve();
+  // gates are in submit order: two rejected, one stored by the core, one still on its way, two more rejected
+  r.gates.forEach((g, i) => { if (i === 2) g.resolve(); else if (i !== 3) g.reject(new Error("the hub refused")); });
+  await new Promise((f) => setTimeout(f, 0));
+  const state = (peer: string) => r.o.rows(peer).map((l) => [l.msg.id, l.phase, l.sent]);
+  assert.deepEqual(state(KEY), [["rejected", "failed", false], ["only-here", "failed", false], ["stored", "sending", true], ["flying", "sending", false], ["current", "failed", false]],
+    "POSITIVE CONTROL: the rows under the thread's key");
+  // the thread under that name is now the one whose word is `new`
+  const gone = (m: NewOutgoing) => !!m.of && m.peer.includes("/") && m.of !== "new";
+  const asked: string[] = [];
+  const kept = async (m: NewOutgoing) => { asked.push(m.id); return m.id === "rejected" || m.id === "stored"; };
+  assert.deepEqual(await r.o.dropMoved(gone, kept), ["rejected", "stored"]);
+  assert.deepEqual(asked, ["rejected", "only-here", "stored"], "a send on its way, the thread that is there and the main conversation are not asked about");
+  assert.deepEqual(r.o.rows(KEY).map((l) => l.msg.id), ["only-here", "flying", "current"], "what the core does not keep stays, to copy and discard");
+  assert.equal(r.o.isLocal("stored"), false, "so its stored row is an ordinary one where the core keeps it (Delete, not Discard)");
+  assert.deepEqual(r.o.rows("acme.111111").map((l) => l.msg.id), ["main"], "the main conversation is not touched");
+  // the core cannot say: it stays
+  assert.deepEqual(await r.o.dropMoved(gone, async () => { throw new Error("offline"); }), []);
+  assert.deepEqual(r.o.rows(KEY).map((l) => l.msg.id), ["only-here", "flying", "current"]);
+  // a Retry while the core is asked has the last word: the row is sending again and stays
+  const slow = gate();
+  const p = r.o.dropMoved(gone, async () => { await slow.promise; return true; });
+  r.o.retry("only-here");
+  slow.resolve();
+  assert.deepEqual(await p, []);
+  assert.deepEqual(state(KEY).slice(0, 1), [["only-here", "sending", false]]);
 });

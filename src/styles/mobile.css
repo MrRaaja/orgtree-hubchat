@@ -48,6 +48,33 @@
 .crow-prev .q { color: var(--warn); font-weight: 600; }
 .crow.unread .crow-prev { color: var(--ink); }
 .crow .badge { height: 22px; min-width: 22px; border-radius: 11px; }
+/* threads (Hubchat 1.6.0, docs/threads.md): a contact's threads sit indented under its row, each with the thread mark
+   in the avatar's place; the fold arrow on the contact's row hides the quiet ones; the draft row is "New thread…" */
+.crow.thread { padding: 8px 16px 8px 40px; }
+.crow-tmark { width: 32px; height: 32px; border-radius: 9px; flex: none; display: inline-flex; align-items: center; justify-content: center; background: var(--panel); color: var(--dim); }
+.crow-tmark .ic { width: 18px; height: 18px; }
+.crow.thread .crow-name { font-size: 15px; }
+.crow.thread.closed .crow-name { color: var(--dim); }
+.crow-tstat { font-size: 12px; font-weight: 600; flex: none; color: var(--dim); }
+.crow-tstat.closed { color: var(--faint); }
+.crow-fold { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 2px; min-width: 36px; height: 28px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; color: var(--dim); font-size: 12px; font-weight: 600; }
+.crow-fold .ic { width: 20px; height: 20px; }
+.crow-fold + .crow-time { margin-left: 0; }
+.crow.thread.draft { align-items: flex-start; }
+.crow.thread.draft .crow-tmark { margin-top: 6px; }
+.crow.thread.draft .crow-l1 .input { flex: 1; min-width: 0; height: 44px; }
+/* the draft's note is drawn over what lies below the row, never as a line of its own: the list does not move */
+.crow.thread.draft .crow-main { position: relative; }
+.crow.thread.draft .help { position: absolute; z-index: 6; top: calc(100% + 4px); left: 0; right: 0; white-space: normal; overflow-wrap: anywhere;
+  padding: 6px 10px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--panel-2); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.crow.thread.draft .help[hidden] { display: none; }
+/* under the last contact of the list the note is drawn above the row: below it the list's edge would cut it off */
+.crow.thread.draft .help.above { top: auto; bottom: calc(100% + 4px); }
+/* a double click on a contact's row folds its threads: it must not select the row's text */
+.crow { user-select: none; -webkit-user-select: none; }
+/* a thread's name in its conversation's app bar, after the contact's */
+.tname { display: inline-flex; align-items: center; gap: 3px; min-width: 0; margin-left: 6px; font-weight: 600; }
+.tname .ic { width: 16px; height: 16px; flex: none; color: var(--dim); }
 .fab { position: absolute; right: 18px; bottom: 30px; height: 56px; min-width: 56px; padding: 0 18px 0 16px; border-radius: 16px; border: 0; background: var(--accent); color: var(--accent-ink); display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14.5px; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); z-index: 4; }
 .fab .ic { width: 24px; height: 24px; }
 .empty { text-align: center; color: var(--dim); padding: 50px 30px; font-size: 14px; }
@@ -214,6 +241,8 @@
 .sheet .mi:active { background: var(--panel-2); }
 .sheet .mi .ic { width: 24px; height: 24px; color: var(--dim); }
 .sheet .mi .s { margin-left: auto; font-size: 13px; color: var(--faint); }
+/* why an entry is off, said in the entry: a phone has no hover for a title */
+.sheet .mi .s.mi-why { max-width: 58%; white-space: normal; text-align: right; line-height: 1.25; }
 .sheet .mi.bad, .sheet .mi.bad .ic { color: var(--bad); }
 .sheet .sep { height: 1px; background: var(--line-soft); margin: 6px 24px; }
 .appbar .me-status { margin-left: 10px; }

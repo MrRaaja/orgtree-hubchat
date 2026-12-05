@@ -196,6 +196,9 @@ struct SendRequest {
     replies: Vec<String>,
     #[serde(default)]
     answers: Vec<Answer>,
+    /// the thread the message was written in (`Thread.of`), as the window held it at Send
+    #[serde(default)]
+    of: Option<String>,
 }
 
 impl Shell {
@@ -722,6 +725,9 @@ impl Shell {
                 Ok(json!({ "exact": exact, "matches": matches, "is_me": raw == me, "valid": valid, "address": raw }))
             }
             "hc_chats" => out(self.store.chats().map_err(s)?),
+            "hc_threads" => out(self.store.threads().map_err(s)?),
+            "hc_create_thread" => out(self.engine()?.create_thread(&arg::<String>(args, "contact")?, &arg::<String>(args, "thread")?).await.map_err(s)?),
+            "hc_set_thread_open" => unit(self.engine()?.set_thread_open_of(&arg::<String>(args, "contact")?, &arg::<String>(args, "thread")?, arg::<bool>(args, "open")?, arg::<Option<String>>(args, "of")?.as_deref())),
             "hc_close_dm" => unit(self.engine()?.close_dm(&arg::<String>(args, "peer")?)),
             "hc_open_dm" => unit(self.engine()?.open_dm(&arg::<String>(args, "peer")?)),
             "hc_chat" => {
@@ -746,16 +752,16 @@ impl Shell {
             "hc_refetch_chat" => out(self.engine()?.refetch_chat(&arg::<String>(args, "peer")?).await.map_err(s)?),
             "hc_message" => out(self.store.message(&arg::<String>(args, "id")?).map_err(s)?),
             "hc_send" => {
-                let SendRequest { msg, replies, answers } = arg(args, "msg")?;
-                unit(self.engine()?.send_with(msg, ReplyMeta { replies, answers }).await)
+                let SendRequest { msg, replies, answers, of } = arg(args, "msg")?;
+                unit(self.engine()?.send_from(msg, ReplyMeta { replies, answers }, of).await)
             }
             "hc_draft_answers" => out(self.store.draft_answers(&arg::<String>(args, "peer")?).map_err(s)?),
-            "hc_set_draft_answers" => unit(self.store.set_draft_answers(&arg::<String>(args, "peer")?, &arg(args, "answers")?)),
+            "hc_set_draft_answers" => unit(self.store.set_draft_answers_of(&arg::<String>(args, "peer")?, &arg(args, "answers")?, arg::<Option<String>>(args, "of")?.as_deref())),
             "hc_card_answers" => out(self.store.card_answers(&arg::<String>(args, "peer")?, &arg::<Vec<String>>(args, "ids")?).map_err(s)?),
             "hc_forward_check" => out(self.engine()?.forward_check(&arg::<Vec<String>>(args, "ids")?).map_err(s)?),
             "hc_forward" => unit(
                 self.engine()?
-                    .forward(&arg::<String>(args, "id")?, &arg::<String>(args, "peer")?, &arg::<String>(args, "source")?)
+                    .forward_of(&arg::<String>(args, "id")?, &arg::<String>(args, "peer")?, &arg::<String>(args, "source")?, arg::<Option<String>>(args, "of")?.as_deref())
                     .await,
             ),
             "hc_retry" => unit(self.engine()?.retry(&arg::<String>(args, "id")?)),
@@ -782,7 +788,7 @@ impl Shell {
                 Ok(json!({ "this_device": e.device().0, "devices": e.devices().await }))
             }
             "hc_draft" => out(self.store.draft(&arg::<String>(args, "peer")?).map_err(s)?),
-            "hc_set_draft" => unit(self.store.set_draft(&arg::<String>(args, "peer")?, &arg::<String>(args, "body")?)),
+            "hc_set_draft" => unit(self.store.set_draft_of(&arg::<String>(args, "peer")?, &arg::<String>(args, "body")?, arg::<Option<String>>(args, "of")?.as_deref())),
             "hc_setup_status" => out(self.engine()?.setup_state(&arg::<String>(args, "org")?)),
             // ------------------- what belongs to an installed app: nothing here
             "hc_take_pending_chat" | "hc_take_pending_link" | "hc_app_update_check" | "hc_vpn_active" | "hc_app_installed" | "hc_clipboard_text" => Ok(Value::Null),

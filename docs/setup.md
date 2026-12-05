@@ -180,7 +180,16 @@ tailscale serve --bg --https=443 http://127.0.0.1:8080
 
 Then add the web app's address to the hub's `HUB_WEB_ORIGINS` setting, or Hubchat Web says **This hub doesn't allow this web app yet**. Every setting, and how to offer your hub with one tap: [Running Hubchat Web](https://github.com/Maurdekye/orgtree-hubchat/blob/main/docs/hubchat-web-server.md). On a home or office network without Tailscale, HTTPS comes from a certificate authority of your own: the same guide, **On a LAN only**.
 
-## 10. Formatting messages
+## 10. Threads
+
+A thread is a side conversation with one contact, under a name of its own. Threads need Mail hub 2.7.0 or later on a hub that lists the contact.
+
+- **Start one.** Open the contact's menu (right-click its chat on desktop, long-press it on Android), a conversation's menu, or Contact info, and choose **New thread…**. A row appears under the contact in the chat list: type a name and press Enter or the checkmark. Escape, or a click anywhere else, discards it. Typing the name of a thread that is already there opens that thread. Names use lowercase letters, numbers and hyphens.
+- **Find them.** A contact's threads sit under its row. The arrow on the contact's row, or a double click on the row, hides the quiet ones; a thread with unread messages or a waiting question stays. The search box finds open threads by name.
+- **Close and reopen.** **Close thread** is in the thread's menu and in its conversation's header or menu. It closes the thread for both sides, and a closed thread leaves the list: only open threads are shown. To get back to one, choose **New thread…** and type its name: that reopens it for both sides and opens it. **Close DM** still hides the whole contact, with its threads, on this device only.
+- **Status.** A closed thread reads **Closed** in its header; an open one shows no status of its own. The contact's presence and "last seen" are the contact's, as in its main conversation.
+
+## 11. Formatting messages
 
 Messages are Markdown, the same for people and agents. Besides **bold**, *italics*, `code`, lists, tables, links and math, a message can carry structure and emphasis:
 

@@ -124,6 +124,12 @@ pub enum Event {
         owner: String,
         peer: String,
         id: String,
+        /// The conversation the message was accepted into: a thread's `Thread.of`, read together with the
+        /// message's chat when it was accepted (`Store::notice_target`). Empty for a plain chat, and for a
+        /// thread's message whose conversation could not be proven then. It stays with the message while its
+        /// notification waits (a translation), so a reply is never tied to a thread that took the name since.
+        #[serde(skip_serializing_if = "String::is_empty")]
+        of: String,
         preview: String,
         /// Another of our devices was in use when it came (user 23:50Z):
         /// no notification here.
@@ -144,6 +150,14 @@ pub enum Event {
     /// Our status changed: picked here, or picked on another of our devices
     /// and heard from a hub (`engine_status`).
     Status,
+    /// The thread catalog changed (Mail hub 2.7.0, `engine_threads`): a
+    /// thread was made, closed, reopened or removed, or what the other side
+    /// reports for one moved. The shell re-reads the threads.
+    Threads,
+    /// A close or reopen picked on this device was not applied: the thread
+    /// had changed on the hub since (`open` is the state it has). The shell
+    /// says so once.
+    ThreadKept { peer: String, open: bool },
     /// Local immutable-copy preparation, before queue admission.
     Preparing {
         message_id: String,
@@ -572,9 +586,18 @@ impl Engine {
                 let _ = HubClient::new(address).unregister(&self.me).await;
             }
         }
-        self.store.remove_hub(url)?;
+        let touched = self.store.remove_hub(url)?;
         self.host.event(Event::Hub { url: url.into() });
         self.host.event(Event::Directory);
+        // its threads went with it: the list of threads, and each chat whose rows moved (a thread no other hub
+        // held leaves its mail in the main conversation and what was unsent in a chat of its own), are read
+        // again now, not at the next restart (review 2026-12-04, HC-21)
+        if !touched.is_empty() {
+            self.host.event(Event::Threads);
+            for key in touched {
+                self.host.event(Event::ChatFilled { peer: key });
+            }
+        }
         // a chat pinned to it is on Automatic now: its waiting messages can go
         self.queue_changed.notify_one();
         Ok(())
@@ -1075,7 +1098,7 @@ impl Engine {
                         Some(_) => crate::forward::notice(&crate::text::plain_preview(&text, 140)),
                         None => crate::text::plain_preview(&m.body, 140),
                     };
-                    self.host.event(self.incoming_event(m.from.clone(), m.id.clone(), preview, false));
+                    self.host.event(self.incoming_event(m.from.clone(), m.id.clone(), String::new(), preview, false));
                 }
                 self.host.event(Event::Chat {
                     peer: m.from.clone(),
@@ -1130,6 +1153,12 @@ impl Engine {
         // on every sync, the last answer's mark sent back
         let typing_wanted = features.iter().any(|f| f == "typing");
         let mut typing_seen: Option<u64> = None;
+        // thread news (hub feature `threads`, Mail hub 2.7.0): asked on every
+        // sync with the last answer's thread cursor, "" from the start
+        let threads_wanted = features.iter().any(|f| f == crate::hub_threads::FEATURE);
+        let mut thread_cursor = if threads_wanted { Some(self.store.meta(&crate::store::threads_cursor_key(url))?.unwrap_or_default()) } else { None };
+        // a thread snapshot that started over is under way (`hear_thread_news`)
+        let mut thread_snapshot = false;
         while !stop.is_cancelled() {
             self.send_queued_deletes(client, url, features, unix_ms())
                 .await?;
@@ -1147,11 +1176,13 @@ impl Engine {
             self.tell_web_push(client, url, features).await?;
             // and the blocks picked here (engine_blocks)
             self.tell_blocks(client, url, features).await?;
+            // and the threads closed or reopened here (engine_threads)
+            self.tell_threads(client, url, features).await?;
             let first_page = cursor.is_none();
             self.mark_for(url, stop, |s| s.waiting_since_ms = Some(unix_ms()));
             let asked = unix_ms();
             let sync = client
-                .sync(
+                .sync_with(
                     &self.me,
                     &device_id,
                     &device_name,
@@ -1165,6 +1196,7 @@ impl Engine {
                         crate::hub::POLL_WAIT_SECS
                     },
                     typing_wanted.then(|| typing_seen.map(serde_json::Value::from).unwrap_or(serde_json::Value::Bool(true))),
+                    thread_cursor.as_deref(),
                 );
             let r = tokio::select! {
                 r = sync => r,
@@ -1192,6 +1224,20 @@ impl Engine {
             registered_again = false;
             if stop.is_cancelled() {
                 break;
+            }
+            // thread news first (engine_threads): the threads this answer's
+            // mail is in are known before it is stored
+            if let Some(news) = &r.threads {
+                let was_due = self.store.meta(&crate::store::threads_cursor_key(url))?.is_none();
+                thread_snapshot = self.hear_thread_news(url, news, thread_snapshot)?;
+                if !thread_snapshot {
+                    self.store.set_meta(&crate::store::threads_cursor_key(url), &news.cursor)?;
+                    if was_due {
+                        // the hub's threads are known now: stored mail is sorted into them
+                        self.wake_fill(url);
+                    }
+                }
+                thread_cursor = Some(news.cursor.clone());
             }
             // nothing but typing heartbeats (the hub answered from memory):
             // tell the window and sync again after PACE, storing nothing;
@@ -1225,6 +1271,11 @@ impl Engine {
             // who is in lockdown there, and our own (Mail hub 2.6.0): only an answer with presence says it
             if r.online.is_some() && self.store.hear_locked(url, r.locked.as_ref(), r.lockdown.as_ref())? {
                 self.host.event(Event::Directory);
+            }
+            // what the other side of each thread reports (Mail hub 2.7.0):
+            // with the presence sets; a thread an answer does not name has none
+            if threads_wanted && r.online.is_some() && self.store.hear_thread_status(url, r.thread_status.as_ref())? {
+                self.host.event(Event::Threads);
             }
             if let Some(s) = r.status.as_deref() {
                 self.hub_said_status(url, s, r.reset)?;
@@ -1276,7 +1327,7 @@ impl Engine {
                         self.body_changed.notify_one();
                         let incoming = m.env.from != me;
                         if incoming {
-                            just_wrote.insert(m.env.from.clone());
+                            just_wrote.insert(m.chat_key(&me));
                         }
                         if !incoming && (!m.env.attachments.is_empty() || m.env.body.len() as u64 > BODY_INLINE_MAX) {
                             self.host.file_work_changed();
@@ -1293,11 +1344,7 @@ impl Engine {
                         } else if m.translation.as_ref().is_some_and(|t| t.status != "pending") {
                             self.translation_came();
                         }
-                        peers.insert(if incoming {
-                            m.env.from.clone()
-                        } else {
-                            m.env.to.clone()
-                        });
+                        peers.insert(m.chat_key(&me));
                     }
                     crate::hub_v2::Change::Deleted(id) => {
                         if let Some(m) = self.store.message(id)? {
@@ -1379,7 +1426,10 @@ impl Engine {
     /// rest pages in as the user scrolls back). Once per start: what comes
     /// after it comes through sync.
     async fn take_chat_list(&self, client: &HubClient, url: &str) -> Result<()> {
-        let list = client.conversations(&self.me).await?;
+        // a hub with threads lists each contact's main conversation here and
+        // its threads apart, each with its own newest message and count
+        let threads = self.has_threads(url);
+        let list = if threads { client.main_conversations(&self.me).await? } else { client.conversations(&self.me).await? };
         let me = self.me.address();
         let offset = self.offset(url);
         for c in &list {
@@ -1403,6 +1453,9 @@ impl Engine {
                 listed,
             )?;
             self.host.event(Event::Chat { peer: c.with.clone() });
+        }
+        if threads {
+            self.take_thread_list(client, url).await?;
         }
         // the chats this device already has fill in after the catch-up
         // (`fill_loop`), as on every connect
@@ -1461,6 +1514,8 @@ impl Engine {
     /// from the range it shows (`fill_target`), most recent chats first. A
     /// hub this device syncs from the beginning has them all already.
     async fn fill_pass(&self, client: &HubClient, url: &str) -> Result<()> {
+        // thread mail an older build stored flat, sorted once (engine_threads)
+        self.refile(client, url).await?;
         if self.store.meta(&start_key(url))?.is_none() {
             return Ok(());
         }
@@ -1559,6 +1614,10 @@ impl Engine {
         let Some(start) = self.store.meta(&start_key(url))?.and_then(|v| v.parse::<i64>().ok()) else {
             return Ok(());
         };
+        // a thread this hub does not hold: nothing of it is there
+        if self.scope_on(url, peer)?.is_none() {
+            return Ok(());
+        }
         let mut added = 0;
         for _ in 0..FILL_PAGES {
             let mark = self.store.history_mark(url, peer)?.unwrap_or_default();
@@ -1609,15 +1668,19 @@ impl Engine {
     }
 
     /// Hide only this device's DM list entry; keep its history and files.
+    /// The contact and its threads go together (user 2026-12-03: "Close DM"
+    /// keeps its meaning); `peer` may be any of its chats.
     pub fn close_dm(&self, peer: &str) -> Result<()> {
-        self.store.close_dm(peer)?;
-        self.host.event(Event::Chat { peer: peer.to_owned() });
+        let contact = crate::chat::contact(peer);
+        self.store.close_dm(contact)?;
+        self.host.event(Event::Chat { peer: contact.to_owned() });
         Ok(())
     }
 
     pub fn open_dm(&self, peer: &str) -> Result<()> {
-        if self.store.open_dm(peer)? {
-            self.host.event(Event::Chat { peer: peer.to_owned() });
+        let contact = crate::chat::contact(peer);
+        if self.store.open_dm(contact)? {
+            self.host.event(Event::Chat { peer: contact.to_owned() });
         }
         Ok(())
     }
@@ -1675,6 +1738,11 @@ impl Engine {
             else {
                 continue;
             };
+            // a hub that cannot hold this chat (a thread it does not list)
+            // has nothing older of it
+            if self.scope_on(&url, peer)?.is_none() {
+                continue;
+            }
             let mark = self.store.history_mark(&url, peer)?.unwrap_or_default();
             if mark.done {
                 continue;
@@ -1708,6 +1776,9 @@ impl Engine {
             else {
                 continue; // synced from the beginning: it has everything
             };
+            if self.scope_on(&url, peer)?.is_none() {
+                continue; // it does not hold this thread
+            }
             let mark = self.store.history_mark(&url, peer)?.unwrap_or_default();
             if mark.done {
                 continue;
@@ -1783,6 +1854,8 @@ impl Engine {
     /// One hub's part of `refetch_chat`: (new messages, start reached).
     /// None: the connection failed.
     async fn refetch_from(&self, url: &str, client: &HubClient, peer: &str) -> Result<Option<(usize, bool)>> {
+        // a thread this hub does not hold: nothing to fetch, and its start is reached
+        let Some(scope) = self.scope_on(url, peer)? else { return Ok(Some((0, true))) };
         let lock = self.paging.lock().unwrap().entry(format!("{url} {peer}")).or_default().clone();
         let _one = lock.lock().await;
         let me = self.me.address();
@@ -1804,7 +1877,7 @@ impl Engine {
         let mut done = false;
         let (pages, per_page) = *self.refetch_limits.lock().unwrap();
         for _ in 0..pages {
-            let page = match client.history(&self.me, peer, &before, per_page).await {
+            let page = match client.history_in(&self.me, crate::chat::contact(peer), scope, &before, per_page).await {
                 Ok(p) => p,
                 Err(e) if e.status().is_some() => {
                     // a stale place to go on from: the next press begins anew
@@ -1814,6 +1887,8 @@ impl Engine {
                 Err(_) => return Ok(None),
             };
             for m in &page.messages {
+                let m = engine_threads::placed(m, scope);
+                let m = m.as_ref();
                 let t = hub_ms(&m.env.received_at);
                 if let Some(t) = t {
                     oldest = Some(oldest.map_or(t, |o: i64| o.min(t)));
@@ -1877,13 +1952,17 @@ impl Engine {
         if mark.done {
             return Ok(Some(PageStep { added: 0, done: true, oldest_ms: mark.oldest_ms }));
         }
+        // a thread this hub does not hold: its start is reached
+        let Some(scope) = self.scope_on(url, peer)? else {
+            return Ok(Some(PageStep { added: 0, done: true, oldest_ms: mark.oldest_ms }));
+        };
         let me = self.me.address();
         let before = match &mark.before {
             Some(c) => crate::hub_v2::Before::Cursor(c.clone()),
             // the start's own millisecond too: sync may not bring it
             None => crate::hub_v2::Before::Time(start + 1),
         };
-        let page = match client.history(&self.me, peer, &before, limit).await {
+        let page = match client.history_in(&self.me, crate::chat::contact(peer), scope, &before, limit).await {
             Ok(p) => p,
             Err(e) if e.status().is_some() => return Err(e),
             Err(_) => return Ok(None),
@@ -1893,6 +1972,8 @@ impl Engine {
         let mut old_unread = mark.old_unread;
         let offset = self.offset(url);
         for m in &page.messages {
+            let m = engine_threads::placed(m, scope);
+            let m = m.as_ref();
             if let Some(t) = hub_ms(&m.env.received_at) {
                 oldest = Some(oldest.map_or(t, |o| o.min(t)));
             }
@@ -1951,9 +2032,32 @@ impl Engine {
 
     /// Send with what a multi-reply answers and the options it picks on
     /// question cards (docs/question-cards.md).
-    pub async fn send_with(&self, mut msg: NewOutgoing, mut reply: crate::questions::ReplyMeta) -> Result<()> {
-        if msg.peer == self.me.address() {
+    pub async fn send_with(&self, msg: NewOutgoing, reply: crate::questions::ReplyMeta) -> Result<()> {
+        self.send_from(msg, reply, None).await
+    }
+
+    /// `send_with` from a chat's window: `of` is the thread the message was written in (`Thread.of`, as the
+    /// window held it when Send was pressed). A thread that went since, with another under its name, takes
+    /// nothing: the message is refused here, before anything is copied or queued.
+    pub async fn send_from(&self, mut msg: NewOutgoing, mut reply: crate::questions::ReplyMeta, of: Option<String>) -> Result<()> {
+        let (contact, thread) = crate::chat::split(&msg.peer);
+        if contact == self.me.address() {
             return Err(Error::Invalid("that's you".into()));
+        }
+        // ONE admission, taken here and carried to the queue: the conversation and its hubs' ids as they are
+        // now, checked against the one the window sent the message from. Nothing reads them again later
+        // (review 2026-12-04: a second read in `admit_with` could see another thread).
+        let admitted = self.admission(&msg.peer)?;
+        if let (Some(a), Some(of)) = (admitted.as_ref(), of.as_deref()) {
+            if a.of != of {
+                return Err(Error::Invalid(crate::chat::THREAD_CHANGED.into()));
+            }
+        }
+        // a thread none of our hubs holds could never go: said now, not left waiting
+        if let Some(t) = thread {
+            if !crate::chat::valid_thread(t) || self.store.thread_hubs(contact, t)?.is_empty() {
+                return Err(Error::Invalid("None of your hubs has this thread any more.".into()));
+            }
         }
         // its draft is done: no more typing heartbeats for it
         self.composing_sent(&msg.peer);
@@ -1982,7 +2086,16 @@ impl Engine {
             return Err(Error::Invalid("This message answers too much at once. Send it as two messages.".into()));
         }
         let meta = crate::questions::Meta { replies: reply.replies, answers: reply.answers, ..Default::default() }.stored();
-        self.admit(msg, meta).await
+        self.admit_for(msg, meta, &[], admitted).await
+    }
+
+    /// The thread a send or a forward to chat `peer` is admitted for, as it is now (None: a main conversation).
+    /// Taken ONCE, at the start of the send, and carried to the queue (`admit_for`).
+    pub(super) fn admission(&self, peer: &str) -> Result<Option<crate::store::Admitted>> {
+        match crate::chat::split(peer) {
+            (contact, Some(thread)) => Ok(Some(self.store.thread_admitted(contact, thread)?.ok_or_else(|| Error::Invalid("None of your hubs has this thread any more.".into()))?)),
+            _ => Ok(None),
+        }
     }
 
     /// `now()` for a message queued here, never the millisecond of the one
@@ -2000,25 +2113,34 @@ impl Engine {
         humantime::format_rfc3339_millis(SystemTime::UNIX_EPOCH + Duration::from_millis(ms)).to_string()
     }
 
-    /// Take a message into the outgoing queue with what it keeps as `meta`:
-    /// its files copied first, then one transaction.
-    async fn admit(&self, msg: NewOutgoing, meta: Option<String>) -> Result<()> {
-        self.admit_with(msg, meta, &[]).await
+    /// Take a message into the outgoing queue with what it keeps as `meta` and files that are on a hub already
+    /// (`ReadyFile`), admitted now (tests; a send and a forward take their admission at their start).
+    #[cfg(test)]
+    async fn admit_with(&self, msg: NewOutgoing, meta: Option<String>, ready: &[crate::store::ReadyFile]) -> Result<()> {
+        let of = self.admission(&msg.peer)?;
+        self.admit_for(msg, meta, ready, of).await
     }
 
-    /// `admit`, with files that are on a hub already (`ReadyFile`).
-    async fn admit_with(&self, msg: NewOutgoing, meta: Option<String>, ready: &[crate::store::ReadyFile]) -> Result<()> {
+    /// Take a message into the outgoing queue: its files copied first, then one transaction. `of` is the
+    /// admission its send or forward took at its start (`admission`): the queueing transaction takes the
+    /// message only while the thread is still that conversation, and with the hub ids of that moment, so a
+    /// send never lands in a thread made under the name meanwhile (review 2026-12-04, second batch).
+    pub(super) async fn admit_for(&self, msg: NewOutgoing, meta: Option<String>, ready: &[crate::store::ReadyFile], of: Option<crate::store::Admitted>) -> Result<()> {
         // Copy/hash on the blocking pool; no network and no SQLite lock during I/O.
         // Admission and ownership of the snapshot then commit without an await.
         let prepared = crate::staging::prepare_task(self.host.clone(), msg).await?;
-        self.store.queue_prepared_with(
+        if !self.store.queue_prepared_for(
             &prepared.message,
             &self.stamp(),
             &prepared.digests,
             &prepared.paths,
             meta.as_deref(),
             ready,
-        )?;
+            of.as_ref(),
+        )? {
+            // (`prepared` is dropped uncommitted: its staged copies go with it)
+            return Err(Error::Invalid(crate::chat::THREAD_CHANGED.into()));
+        }
         let msg = prepared.commit();
         if !msg.attachments.is_empty() || msg.body.len() as u64 > BODY_INLINE_MAX {
             self.host.file_work_changed();
@@ -2034,8 +2156,8 @@ impl Engine {
     /// the Automatic choice, and the hubs that list the peer.
     pub fn send_route(&self, peer: &str) -> Result<SendRoute> {
         let r = self.route(peer, &self.connected_hubs())?;
-        let busy = self.store.busy_hubs(peer)?;
-        let dnd = self.store.dnd_hubs(peer)?;
+        let busy = self.store.busy_hubs(crate::chat::contact(peer))?;
+        let dnd = self.store.dnd_hubs(crate::chat::contact(peer))?;
         let mut hubs: Vec<RouteHub> = r
             .reaching
             .into_iter()
@@ -2063,7 +2185,18 @@ impl Engine {
     /// way (user 2026-10-09 08:41Z: "say so plainly instead of silently
     /// switching").
     fn route(&self, peer: &str, connected: &[(String, HubClient, u64)]) -> Result<Route> {
-        let reaching = self.store.hubs_reaching(peer)?;
+        self.route_among(peer, connected, None)
+    }
+
+    /// `route`, among `only` of the hubs that reach the chat (a queued thread message: the hubs that still
+    /// hold the thread it was queued for, `Store::thread_send_hubs`). The pin is kept: a pinned hub that is
+    /// not among them is waited for, as a pinned hub that is away is.
+    fn route_among(&self, peer: &str, connected: &[(String, HubClient, u64)], only: Option<&[String]>) -> Result<Route> {
+        // a thread's messages go only through a hub that holds the thread
+        let mut reaching = self.reaching(peer)?;
+        if let Some(only) = only {
+            reaching.retain(|(u, _)| only.contains(u));
+        }
         let last = self.store.last_send_hub(peer)?;
         let pinned = self.store.send_hub(peer)?;
         let automatic = pick_hub(connected, &reaching, last.as_deref());
@@ -2091,6 +2224,11 @@ impl Engine {
                 return Err(Error::Invalid(
                     "only failed outgoing messages can be retried".into(),
                 ));
+            }
+            // what is left of a removed thread goes nowhere: not into the main conversation, and not
+            // into a thread made later under the same name
+            if crate::chat::thread(&m.peer).is_some_and(crate::chat::is_gone) {
+                return Err(Error::Invalid(crate::chat::THREAD_GONE.into()));
             }
             self.store.retry_send(id)?;
             drop(writers);
@@ -2154,6 +2292,15 @@ impl Engine {
             // a hub that was removed since: the usual route, which says the file is missing
             if self.hubs.lock().unwrap().contains_key(hub) {
                 return Ok(connected.iter().find(|(u, _, _)| u == hub).cloned());
+            }
+        }
+        // A queued thread message goes through a hub that still holds, under the id it was queued with, the
+        // thread it was written for: a copy made later under the name is not chosen while an original one can
+        // take it. With none left the chat's route stands, and the worker ends the message there.
+        if crate::chat::thread(&m.peer).is_some() {
+            let originals = self.store.thread_send_hubs(&m.id)?;
+            if !originals.is_empty() {
+                return Ok(self.route_among(&m.peer, connected, Some(&originals))?.next);
             }
         }
         Ok(self.route(&m.peer, connected)?.next)
@@ -2377,9 +2524,43 @@ impl Engine {
                 }
             }
         }
+        // a message in a thread names it and takes the thread route, which
+        // only a hub with threads has: it can never go out as a plain one
+        let (contact, thread) = crate::chat::split(&m.peer);
+        // the hub's id of that thread goes with the message, so a thread made later under the same name
+        // never takes it; a thread this hub no longer holds, or what is left of a removed one, takes
+        // nothing at all (it stops here, before any request)
+        // The row is read again first: while its files were on their way the thread may have been removed (the
+        // row is then what is left of it, stopped) and another made under the same name. `m` is the row as it
+        // was taken, so the name alone would pick the new thread's id (review 2026-12-04). No await lies
+        // between this check and the id's lookup.
+        // Row and destination are read TOGETHER, in one step of the store (a sync on another thread could
+        // change the catalog between two), and the id is the one the message was queued with: the hub must
+        // still hold THAT thread (second batch, finding 2).
+        let thread_ref = match thread {
+            None => None,
+            Some(t) => match self.store.thread_send_ref(id, &m.peer, &url)? {
+                crate::store::SendRef::As(on) if crate::chat::valid_thread(t) => Some(on),
+                crate::store::SendRef::NotMine => return Ok(true),
+                // this hub's copy is not the thread it was queued for, but another hub still holds that one:
+                // back to the queue, whose route picks among those
+                // (not one with a file that exists only on this hub: it can go through no other, `route_of`
+                // would hand it back here for ever, so it ends here; review 2026-12-04, HC-19)
+                _ if !self.store.thread_send_hubs(id)?.is_empty()
+                    && !m.attachments.iter().any(|a| a.state == "uploaded" && a.staged_path.is_none() && a.source.is_none() && a.hub.as_deref() == Some(url.as_str())) =>
+                {
+                    self.store.requeue_send(id)?;
+                    return Ok(false);
+                }
+                _ => {
+                    self.fail(&m.peer, id, if crate::chat::is_gone(t) { crate::chat::THREAD_GONE } else { "This hub no longer has this thread. The message was not sent anywhere else." })?;
+                    return Ok(true);
+                }
+            },
+        };
         let out = Outgoing {
             id: m.id.clone(),
-            to: m.peer.clone(),
+            to: contact.to_owned(),
             body,
             body_part,
             reply_to: if reply_field {
@@ -2388,12 +2569,17 @@ impl Engine {
                 None
             },
             kind: m.kind.clone(),
-            thread_id: None,
+            thread_id: thread.map(str::to_owned),
+            thread_ref,
             sent_at: m.sent_at.clone(),
             attachments: hub_ids,
             meta,
         };
-        match client.send(&self.me, &out).await {
+        let sent = match thread {
+            Some(_) => client.send_in_thread(&self.me, &out).await,
+            None => client.send(&self.me, &out).await,
+        };
+        match sent {
             Ok(r) => {
                 if !self.store.mark_sent(id, &url, &r.received_at)? {
                     // deleted while it was on its way: the hub's copy goes too
@@ -2406,6 +2592,11 @@ impl Engine {
             }
             Err(e) if matches!(e.status(), Some(422) | Some(413) | Some(403)) => {
                 self.fail(&m.peer, id, &e.to_string())?;
+                Ok(true)
+            }
+            // a hub that has no thread route any more (an older one in its place)
+            Err(e) if thread.is_some() && e.status() == Some(404) => {
+                self.fail(&m.peer, id, "This hub does not take messages in threads (it needs Mail hub 2.7.0 or later).")?;
                 Ok(true)
             }
             Err(_) => {
@@ -2568,8 +2759,15 @@ impl Engine {
         self.clean_staging().await;
         self.host.event(Event::Chat { peer: peer.into() });
         for (url, client, connected, capable) in hubs {
+            // this chat's part of the pair's mail there: the thread, or on a
+            // hub with threads the main conversation only; a connected hub
+            // that does not hold the chat owes nothing. A hub that is away
+            // is asked when it is back (`send_chat_delete` looks again).
             let owed = !connected
-                || (capable && client.delete_conversation(&self.me, peer).await.is_err());
+                || match self.scope_on(&url, peer)? {
+                    Some(scope) => capable && client.delete_conversation_in(&self.me, crate::chat::contact(peer), scope).await.is_err(),
+                    None => false,
+                };
             if connected && owed {
                 self.store.queue_deletes(&url, &ids, &t)?;
             }
@@ -2677,7 +2875,9 @@ impl Engine {
                 Ok(ms) => crate::hub_v2::Before::Time(ms),
                 Err(_) => crate::hub_v2::Before::Cursor(before.clone()),
             };
-            let page = match client.history(&self.me, peer, &at, 200).await {
+            // the thread went meanwhile: nothing of it is left there to delete
+            let Some(scope) = self.scope_on(url, peer)? else { return self.store.chat_delete_done(url, peer) };
+            let page = match client.history_in(&self.me, crate::chat::contact(peer), scope, &at, 200).await {
                 Ok(p) => p,
                 Err(e) => match drain_outcome(&e) {
                     Drain::Drop => return self.store.chat_delete_done(url, peer),
@@ -3135,6 +3335,10 @@ mod engine_typing;
 #[path = "engine_blocks.rs"]
 mod engine_blocks;
 
+#[path = "engine_threads.rs"]
+mod engine_threads;
+pub use engine_threads::Created;
+
 #[path = "engine_status.rs"]
 mod engine_status;
 #[path = "engine_profile.rs"]
@@ -3171,6 +3375,10 @@ mod status_tests;
 #[cfg(test)]
 #[path = "engine_webpush_tests.rs"]
 mod webpush_tests;
+
+#[cfg(test)]
+#[path = "engine_thread_gone_tests.rs"]
+mod thread_gone_tests;
 
 #[cfg(test)]
 #[path = "engine_leave_tests.rs"]

@@ -25,8 +25,10 @@ pub trait Platform: Send + Sync + 'static {
     /// `sound`: play the notification sound (Settings › Notifications).
     fn notify(&self, title: &str, body: &str, peer: &str, sound: bool);
     /// Incoming notifications retain the identity of the producing engine.
-    fn notify_incoming(&self, owner: &str, title: &str, body: &str, peer: &str, sound: bool) {
-        let _ = owner;
+    /// `of`: which conversation the notification is of (a thread's `Thread.of`; empty for a plain chat), for a
+    /// platform whose notifications can be answered.
+    fn notify_incoming(&self, owner: &str, title: &str, body: &str, peer: &str, of: &str, sound: bool) {
+        let _ = (owner, of);
         self.notify(title, body, peer, sound);
     }
     /// A local transfer failure uses its own replacement key, separate from
@@ -368,8 +370,10 @@ impl ShellHost {
 impl Host for ShellHost {
     fn transfer_failed(&self, notice: &hubchat_core::store::TransferFailure) -> std::io::Result<()> {
         let settings = self.notify_settings_now();
-        let name = self.store.display_name(&notice.peer).ok().flatten()
-            .unwrap_or_else(|| notice.peer.clone());
+        // the chat may be a thread: its contact's name, then the thread's ("Acme · release-notes")
+        let (contact, thread) = hubchat_core::chat::split(&notice.peer);
+        let name = self.store.display_name(contact).ok().flatten().unwrap_or_else(|| contact.to_owned());
+        let name = hubchat_core::chat::titled(&name, thread);
         if let Some((title, body, sound)) = failure_notice(settings, &name, notice) {
             self.platform.notify_transfer(notice, &title, body, sound)?;
         }
@@ -387,7 +391,10 @@ impl Host for ShellHost {
             let now = self.notify_settings_now();
             if !showing && !quiet && now.enabled {
                 if let Some(n) = hubchat_core::notification_reply::incoming_notice(&ev, &self.store, now.preview) {
-                    self.platform.notify_incoming(&n.owner, &n.title, &n.body, &n.peer, now.sound);
+                    // a notification that cannot be answered (a thread's, without its conversation proven) goes
+                    // out as a plain one: with no owner the platform attaches no reply action
+                    let owner = if n.can_reply() { n.owner.as_str() } else { "" };
+                    self.platform.notify_incoming(owner, &n.title, &n.body, &n.peer, &n.of, now.sound);
                 }
             }
         }

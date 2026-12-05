@@ -10,10 +10,10 @@ people we write to while our user writes. Both directions use the mail hub's
 
 A writer sends a **heartbeat** about every 500 ms while it writes. There is
 no start message and no stop message: the heartbeats simply stop. The
-receiver shows the indicator while the last heartbeat **arrived** within one
-second, by its own clock. So the indicator can't get stuck: a writer that
-crashes, loses its connection or forgets to stop leaves nothing behind, and
-clock skew between machines plays no part.
+receiver shows the indicator while the last heartbeat **arrived** within three
+seconds (one second before Hubchat 1.6.0), by its own clock. So the indicator
+can't get stuck: a writer that crashes, loses its connection or forgets to stop
+leaves nothing behind, and clock skew between machines plays no part.
 
 ## Shown: someone writes to us
 
@@ -29,10 +29,13 @@ clock skew between machines plays no part.
   most four typing-only answers a second, however many people write to it.
 - The core emits `Event::Typing { peer }` once per heartbeat. A message from
   the same peer in the same answer wins: its heartbeat is dropped.
-- The window (`src/lib/store.ts`) keeps when each peer's last heartbeat came
-  (`performance.now()`). The peer shows as typing while that is under
-  `TYPING_WINDOW_MS` (1000 ms) old. A timer ends the row a second after the
-  last heartbeat, and an `incoming` message from that peer ends it at once.
+- The window (`src/lib/typing.ts`, used by `src/lib/store.ts`) keeps when each
+  peer's last heartbeat came (`performance.now()`). The peer shows as typing
+  while that is under `TYPING_WINDOW_MS` (3000 ms; 1000 ms before 1.6.0) old.
+  A timer ends the row 3 s after the last heartbeat, and an `incoming` message
+  from that peer ends it at once. The tray's recent list uses the same 3 s
+  (`TYPING_WINDOW` in `src-tauri/src/tray_recent.rs`). Heartbeats come every
+  500 ms, so a steady writer never flickers.
 - Display: a row under the newest message, `role="status"` with
   `aria-live="polite"`: three dots and "<name> is typing…". The chat list's
   preview reads "typing…". **Never a notification**, sound or badge.
@@ -69,9 +72,11 @@ clock skew between machines plays no part.
 
 - `IDLE` 3 s: "stop sending once the user pauses", read with the earlier
   "after a few seconds idle" (user 2026-10-13 22:33Z).
-- `PACE` 250 ms, the composer's 250 ms throttle, and the 1 s window fit the
-  hub's limits: one heartbeat per sender and recipient per 300 ms, kept 2 s,
-  relayed while under 1 s old.
+- `PACE` 250 ms and the composer's 250 ms throttle fit the hub's limits: one
+  heartbeat per sender and recipient per 300 ms, kept 2 s, relayed while under
+  1 s old. That 1 s is the hub's relay freshness (a heartbeat older than that
+  is not passed on); the display timer is separate: the row stays 3 s after the
+  last heartbeat that arrived (USER 2026-12-04 m42450a542540).
 
 ## Tests
 
@@ -89,4 +94,6 @@ clock skew between machines plays no part.
 - Browser proof on the mock (`window.__hcTyping`): the composer's calls
   (first edit, throttle, clear, send, leaving the chat), the row staying up
   without a break while heartbeats come, the answer ending it, and the row
-  ending by itself about a second after heartbeats stop.
+  ending by itself about 3 s after heartbeats stop (1 s before 1.6.0).
+- Fake-timer unit test `tools/typing-window.test.ts`: shown 2.9 s after the last
+  heartbeat, gone at 3.1 s.

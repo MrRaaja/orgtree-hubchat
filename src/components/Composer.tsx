@@ -10,6 +10,9 @@ import { isImage, isPastedImage, MAX_PASTED_BYTES, needsNativePaste, pastedFiles
 import { pasteInto } from "../lib/ctxmenu";
 import { errText, pickFiles } from "../lib/native";
 import { displayName, kindOf, limitFor, msgTime, preview } from "../lib/peers";
+// `peer` is the chat's key (docs/threads.md): drafts, sends and typing go by it; who the chat is with is its contact
+import { contactOf, threadOf } from "../lib/chatkey";
+import { findThread } from "../lib/threads";
 import {
   activeMentionToken,
   completeMentionText,
@@ -50,6 +53,12 @@ interface Props {
    *  cleared from the replies and picks. */
   onSent: (m: NewOutgoing) => void;
   ref?: Ref<ComposerApi>;
+  /** For a thread: which thread the box is on (`Thread.of`; undefined until its hubs are known). */
+  of?: string;
+  /** The hub this chat's next message takes, as the core says it: the hub it is pinned to (also while a message
+   *  waits for that hub), else the one Automatic picks (`SendRoute`). A thread on several hubs shows that hub's
+   *  size limit (second review batch, finding 1). */
+  via?: string | null;
   /** Why nothing can be sent here (no hub lists the address): shown instead of the box. */
   off?: string | null;
 }
@@ -101,7 +110,11 @@ function keepMentionItemInView(listEl: HTMLElement, activeEl: HTMLElement | null
   activeEl.scrollIntoView?.({ block: "nearest" });
 }
 
-export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos, onRemoveReply, onUnpick, onCancelReply, onSent, ref, off }: Props) {
+export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos, onRemoveReply, onUnpick, onCancelReply, onSent, ref, off, of, via }: Props) {
+  // which thread each chat this box showed was (a draft save says it: one that comes after that thread went and
+  // another took its name is not kept for the other; second review batch, finding 5)
+  const ofs = useRef(new Map<string, string>());
+  if (of) ofs.current.set(peer, of);
   const platform = usePlatform();
   const os = useOs();
   const web = useWeb() || isWeb;
@@ -180,7 +193,7 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
     const refreshed = retainedRefresh;
     if (refreshed) {
       setText(refreshed.text); setAtts(refreshed.atts); noteDraft(peer, refreshed.text);
-      void api.setDraft(peer, refreshed.text).catch(() => {});
+      void api.setDraft(peer, refreshed.text, ofs.current.get(peer)).catch(() => {});
     } else if (saved && saved.phase !== "queued") {
       const draft = saved.retainedDraft ?? saved.message;
       setText(draft.body); setAtts(draft.attachments ?? []);
@@ -190,7 +203,7 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
       live = false;
       // leaving the chat ends its typing
       composingRef.current(false, peer);
-      if (saveT.current) { clearTimeout(saveT.current); saveT.current = null; void api.setDraft(peer, textRef.current).catch(() => {}); }
+      if (saveT.current) { clearTimeout(saveT.current); saveT.current = null; void api.setDraft(peer, textRef.current, ofs.current.get(peer)).catch(() => {}); }
     };
   }, [peer]);
   // Queued messages empty the box. Legacy retained preparation state remains
@@ -220,7 +233,7 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
     setText(v); setErr(null);
     noteDraft(peer, v);
     if (saveT.current) clearTimeout(saveT.current);
-    saveT.current = setTimeout(() => { saveT.current = null; void api.setDraft(peer, v).catch(() => {}); }, 400);
+    saveT.current = setTimeout(() => { saveT.current = null; void api.setDraft(peer, v, ofs.current.get(peer)).catch(() => {}); }, 400);
   };
 
   const syncCaret = () => {
@@ -404,7 +417,8 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
     });
   };
 
-  const lim = limitFor(c, hubs);
+  // (a thread's message goes through a hub that holds the thread: that hub's limit)
+  const lim = limitFor(c, hubs, threadOf(peer) ? findThread(snap.threads, peer)?.hubs ?? [] : null, via);
   const total = utf8Len(text) + atts.reduce((n, a) => n + a.bytes, 0);
   const over = lim ? total > lim.bytes : false;
   const overNote = lim ? "This message is " + bytes(total) + ". Hub " + lim.hub.name + " takes up to " + bytes(lim.bytes) + " per message, text and files together." : "";
@@ -468,7 +482,7 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
     all.sort((a, b) => (pos.get(a.id) ?? -1) - (pos.get(b.id) ?? -1) || msgTime(a) - msgTime(b));
     const ids = all.map((r) => r.id), prev = preparation?.retainedDraft ? undefined : preparation?.message;
     const message: NewOutgoing = {
-      id: newId(), peer, body: text.trim(), attachments: atts,
+      id: newId(), peer, body: text.trim(), attachments: atts, of: ofs.current.get(peer),
       reply_to: ids[0] ?? prev?.reply_to ?? null,
       replies: ids.length > 1 ? ids : ids.length ? undefined : prev?.replies,
       answers: picked.length ? picked.map((p) => ({ question: p.card.id, picked: p.labels })) : ids.length ? undefined : prev?.answers,
@@ -486,6 +500,8 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
   useEffect(() => {
     if (!restore) return;
     takeRestore(peer);
+    // (never one written in another thread of this name: `discardLocal` keeps those where they are)
+    if (restore.of && restore.of !== ofs.current.get(peer)) return;
     if (textRef.current.trim() !== "" || attsRef.current.length > 0) return;
     setText(restore.body); setCaret(restore.body.length); setAtts(restore.attachments ?? []); noteDraft(peer, restore.body);
     const ids = restore.replies ?? (restore.reply_to ? [restore.reply_to] : []);
@@ -494,7 +510,7 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
   }, [restore, peer]);
 
   const one = replies.length === 1 ? replies[0] : null;
-  const who = one ? (one.outgoing ? "yourself" : displayName(c, peer)) : "";
+  const who = one ? (one.outgoing ? "yourself" : displayName(c, contactOf(peer))) : "";
   const fold = foldAt(replies.length), folded = !allReplies && fold < replies.length;
   const mentionList = mentionOpen ? (
     <div
@@ -555,7 +571,7 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
             <span className="rb-who">{platform === "android" ? <Icon name="reply" style={{ width: 16, height: 16 }} /> : null}Replying to {replies.length} messages</span>
             {(folded ? replies.slice(0, fold) : replies).map((r) => (
               <span className="rb-item" key={r.id}>
-                <span className="rb-txt" dir="auto"><b>{r.outgoing ? "You" : displayName(c, peer)}:</b> {preview(r)}</span>
+                <span className="rb-txt" dir="auto"><b>{r.outgoing ? "You" : displayName(c, contactOf(peer))}:</b> {preview(r)}</span>
                 <button className="icon-btn" disabled={sending} onClick={() => onRemoveReply(r.id)} title="Don't reply to this one" aria-label={"Don't reply to: " + preview(r).slice(0, 60)}><Icon name="close" /></button>
               </span>
             ))}
@@ -605,7 +621,7 @@ export function Composer({ peer, c, hubs, msgs, replies, picked, cardState, pos,
     <div className="comp-row">
       <div className="comp-box">
         <button className="icon-btn" disabled={sending} onClick={attach} title="Attach files" aria-label="Attach files"><Icon name="attach" /></button>
-        <textarea disabled={sending} ref={ta} rows={1} value={text} spellCheck dir="auto" aria-label={"Message " + displayName(c, peer)} placeholder={"Message " + displayName(c, peer)}
+        <textarea disabled={sending} ref={ta} rows={1} value={text} spellCheck dir="auto" aria-label={"Message " + displayName(c, contactOf(peer))} placeholder={"Message " + displayName(c, contactOf(peer))}
           onChange={(e) => { setCaret(e.target.selectionStart ?? e.target.value.length); setDismissedAt(null); change(e.target.value); }}
           onSelect={syncCaret}
           onClick={syncCaret}

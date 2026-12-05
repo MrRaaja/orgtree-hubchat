@@ -17,7 +17,7 @@ import { getSnap, isLocalId, refreshChats, useMessages, useSendRoute, useSnap, u
 import { FORWARD_MAX_MESSAGES } from "../lib/forward";
 import { replyIds } from "../lib/replies";
 import { cardOf, answerNotes, cardKnown, isOpen, isSettled, settlement, type CardState } from "../lib/questions";
-import { addReplies, loadDraftAnswers, pick, removeReply, sentDraftAnswers, setReplies, unpick, useDraftAnswers } from "../lib/answers";
+import { addReplies, loadDraftAnswers, noteThreadOf, pick, removeReply, sentDraftAnswers, setReplies, unpick, useDraftAnswers } from "../lib/answers";
 import { toast } from "../lib/toast";
 import { markReadEntry, onMarkedRead } from "../lib/markread";
 import { REFETCH_LABEL, refetchChat } from "../lib/refetch";
@@ -29,6 +29,9 @@ import { HubHelpLink } from "./HubHelp";
 import { HubChip, routeLabel, routeVia } from "./HubPicker";
 import { MessageView } from "./MessageView";
 import { Addr, KindChip, KindGlyph, NoteCard, PeerAvatar, PresText, pressKeys, useIsWindowsDesktop, useNow, usePlatform, useSeenTick } from "./ui";
+import { contactOf, isLeftover, shownThread, threadOf } from "../lib/chatkey";
+import { findThread, threadNames, threadStatus, THREAD_CLOSED_NOTE, THREAD_GONE_NOTE, THREAD_LEFT_NOTE } from "../lib/threads";
+import { newThreadEntry, setThreadOpen, threadOpenEntry } from "../lib/threadui";
 
 const GROUP_GAP = 5 * 60000;
 /** Loaded rows past which returning to the newest message drops the older ones, and how many it keeps. */
@@ -41,6 +44,11 @@ interface Props {
   onBack?: () => void;
   onInfo: (m: Message) => void;
   onOpenAddr: (address: string) => void;
+  /** This chat (`thread`, its key) is a thread that is closed: show its contact's main conversation (`contact`) IN
+   *  ITS PLACE. A window with a screen stack gives it (Android.tsx): opening the main conversation on top would
+   *  leave the closed thread under it for Back to return to. Without it the contact's conversation is opened as any
+   *  other is. */
+  onLeaveClosed?: (thread: string, contact: string) => void;
   /** Desktop: an address in a message offers that contact's Contact info. */
   onContactInfo?: (address: string) => void;
   /** Contact info: desktop toggles the panel, Android opens the screen. */
@@ -59,13 +67,34 @@ interface Props {
   showMessage?: { id: string } | null;
 }
 
-export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, onContact, infoOn, onMenu, onCloseDm, onForward, showMessage }: Props) {
+export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, onContactInfo, onContact, infoOn, onMenu, onCloseDm, onForward, showMessage }: Props) {
   const platform = usePlatform();
   const isWin = useIsWindowsDesktop();
   const snap = useSnap();
   const hubs = snap.state?.hubs || [];
-  const c = snap.byAddr.get(peer);
-  const name = displayName(c, peer);
+  // The chat is the contact's main conversation or one of its threads (lib/chatkey.ts, docs/threads.md): `peer` is
+  // its key, and whatever is about the CONTACT (name, picture, presence, blocks) goes by the contact's address.
+  const contact = contactOf(peer), threadName = threadOf(peer);
+  const c = snap.byAddr.get(contact);
+  const name = displayName(c, contact);
+  // a thread as our hubs know it; once the catalog was read without it, none of them holds it any more (history only)
+  const threadInfo = threadName ? findThread(snap.threads, peer) : undefined;
+  const threadGone = !!threadName && snap.threadsReady && !threadInfo;
+  // Closed, or nothing (lib/threads.ts): beside the thread's name; the presence and "last seen" stay the contact's
+  const tstatus = threadName && (threadInfo || snap.threadsReady) ? threadStatus(threadInfo) : null;
+  // Only open threads show (user 2026-12-04: "if its visible on hubchat, its open, if its not open, it isnt
+  // visible"): a thread that is closed while it is on screen, or that a link opened closed, gives way to its
+  // contact's main conversation. (A thread no hub holds any more is history, not a closed thread: it stays.)
+  const closedNow = !!threadName && !!threadInfo && !threadInfo.open;
+  useEffect(() => {
+    if (!closedNow) return;
+    if (onLeaveClosed) onLeaveClosed(peer, contact); else onOpenAddr?.(contact);
+  }, [closedNow, peer, contact, onOpenAddr, onLeaveClosed]);
+  // `@thread:` chips (lib/orgtreeRefs.ts): who is reading, and which threads this device has with this contact. One
+  // object for the rows until a thread's NAME joins or leaves: a status that moves must not re-render every row.
+  const myAddress = snap.state?.me?.address ?? "";
+  const threadKeys = threadNames(snap.threads, contact).join("\n");
+  const ownThreads = useMemo(() => { const names = new Set(threadKeys ? threadKeys.split("\n") : []); return { me: myAddress, has: (t: string) => names.has(t) }; }, [threadKeys, myAddress]);
   // they are writing to us now (hub feature `typing`)
   const typingNow = useTyping(peer);
   const kind = kindOf(c);
@@ -107,10 +136,12 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
   // chat-level note, hubchat-opus 11:38Z), read again as messages come
   const [setup, setSetup] = useState<SetupState | null>(null);
   useEffect(() => {
+    // linking is the org's own conversation: a thread shows no setup note
+    if (threadName) return;
     let live = true;
-    api.setupStatus(peer).then((s) => { if (live) setSetup(s); }, () => {});
+    api.setupStatus(contact).then((s) => { if (live) setSetup(s); }, () => {});
     return () => { live = false; };
-  }, [peer, msgs.length]);
+  }, [contact, threadName, msgs.length]);
 
   // "N new messages": where the unread messages began when the chat opened
   // (taken from the chat list's count, which a quick mark-read can't race)
@@ -452,11 +483,11 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
     lastIn.current = inc.id;
     if (document.visibilityState !== "visible" || Date.now() - saidAt.current < 4000) return;
     saidAt.current = Date.now();
-    setSaid(displayName(c, peer) + ": " + preview(inc).slice(0, 200));
+    setSaid(name + ": " + preview(inc).slice(0, 200));
   }, [msgs, loaded]);
   useEffect(() => {
     const m = hl ? msgs.find((x) => x.id === hl) : null;
-    if (m) setSaid((m.outgoing ? "You" : displayName(c, peer)) + ": " + preview(m).slice(0, 200));
+    if (m) setSaid((m.outgoing ? "You" : name) + ": " + preview(m).slice(0, 200));
   }, [hl]);
   useEffect(() => {
     const from = growFrom.current;
@@ -490,11 +521,12 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
     const k = kindInfo(kind);
     rows.push(
       <div className="chat-start" key="start">
-        <PeerAvatar address={peer} c={c} hubs={hubs} size={72} withPres={false} />
+        <PeerAvatar address={contact} c={c} hubs={hubs} size={72} withPres={false} />
         <b>{name}</b>
-        <div className="mono" style={{ fontSize: 12.5, overflowWrap: "anywhere" }}>@net:{peer}</div>
+        <div className="mono" style={{ fontSize: 12.5, overflowWrap: "anywhere" }}>@net:{contact}</div>
         {/* one plain line (user 2026-10-09 07:26Z) */}
-        <NoteCard icon={c ? k.icon : "search"}>{c ? k.intro : "Not on any mail hub you're connected to."}</NoteCard>
+        {threadName ? <NoteCard icon="thread">Thread <b>{shownThread(threadName)}</b> with {name}. Nothing has been written in it yet.</NoteCard>
+          : <NoteCard icon={c ? k.icon : "search"}>{c ? k.intro : "Not on any mail hub you're connected to."}</NoteCard>}
       </div>,
     );
   }
@@ -503,7 +535,8 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
   // history a fresh list of every row on each keystroke lagged (user 2026-11-23).
   const newId = newMark.current?.id;
   // in lockdown without us on their list: their question cards can't be answered (review I8)
-  const closed = !canMessage(c);
+  // (nor can anything be sent in a thread none of our hubs holds any more)
+  const closed = !canMessage(c) || threadGone;
   const msgRows = useMemo(() => {
     const out: React.ReactNode[] = [];
     const quotedOf = (id: string | null) => (id ? byId.get(id) ?? extra[id] : undefined);
@@ -517,14 +550,14 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
       }
       const first = !prev || prev.outgoing !== m.outgoing || t - msgTime(prev) > GROUP_GAP || (!m.outgoing && m.kind === "question");
       out.push(
-        <MessageView key={m.id} m={m} first={first} peerName={name} peerKind={kind} quoted={quotedOf(m.reply_to)} quotes={quoteLists.get(m.id)} card={cards.get(m.id)} picks={pending.picks[m.id]} notes={notes.get(m.id)} hover={platform === "desktop"} selected={sel.includes(m.id)} highlighted={hl === m.id}
+        <MessageView key={m.id} m={m} first={first} peerName={name} peerKind={kind} ownThreads={ownThreads} quoted={quotedOf(m.reply_to)} quotes={quoteLists.get(m.id)} card={cards.get(m.id)} picks={pending.picks[m.id]} notes={notes.get(m.id)} hover={platform === "desktop"} selected={sel.includes(m.id)} highlighted={hl === m.id}
           onReply={reply} onForward={canForwardHere ? forwardOne : undefined} onSelect={toggleSel} onPick={closed ? undefined : onPick} closed={closed} onInfo={info} onDelete={del} onJump={jump} onOpenAddr={onOpenAddr} onContactInfo={onContactInfo} />,
       );
       prev = m;
       if (setup?.reply_id === m.id) out.push(setupNote(setup, platform, isWin));
     }
     return out;
-  }, [msgs, newId, name, kind, byId, extra, quoteLists, cards, pending.picks, notes, platform, sel, hl, reply, canForwardHere, forwardOne, toggleSel, onPick, info, del, jump, onOpenAddr, onContactInfo, setup, isWin, closed]);
+  }, [msgs, newId, name, kind, byId, extra, quoteLists, cards, pending.picks, notes, platform, sel, hl, reply, canForwardHere, forwardOne, toggleSel, onPick, info, del, jump, onOpenAddr, onContactInfo, setup, isWin, closed, ownThreads]);
   rows.push(...msgRows);
   if (setup && (!setup.outcome || !msgs.some((m) => m.id === setup.reply_id))) rows.push(setupNote(setup, platform, isWin));
   const p = dmPresence(c, hubs);
@@ -596,25 +629,45 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
   const comp = useRef<ComposerApi>(null);
   const conv = useRef<HTMLElement>(null);
   const dragging = useFileDrop(conv, platform === "desktop" && !off, (paths) => comp.current?.addFiles(paths));
-  const composer = <Composer ref={comp} peer={peer} c={c} hubs={hubs} msgs={msgs} replies={replies} picked={picked} cardState={cardState} pos={pos} onRemoveReply={(id) => removeReply(peer, id)} onUnpick={(id) => unpick(peer, [id])} onCancelReply={() => setReplies(peer, [])}
+  // Another thread under the same name is another conversation: its box starts empty (a new box, `key`), and the
+  // old box's last save says which thread it was for. `n` moves only then, never on a change of chat.
+  const box = useRef<{ peer: string; of: string | undefined; n: number }>({ peer, of: threadInfo?.of, n: 0 });
+  if (box.current.peer !== peer) box.current = { peer, of: threadInfo?.of, n: box.current.n };
+  else if (threadInfo?.of && !box.current.of) box.current.of = threadInfo.of;
+  else if (threadInfo?.of && box.current.of !== threadInfo.of) box.current = { peer, of: threadInfo.of, n: box.current.n + 1 };
+  noteThreadOf(peer, threadInfo?.of);
+  const composer = <Composer key={box.current.n} of={box.current.of} via={route?.pinned ?? route?.next ?? null} ref={comp} peer={peer} c={c} hubs={hubs} msgs={msgs} replies={replies} picked={picked} cardState={cardState} pos={pos} onRemoveReply={(id) => removeReply(peer, id)} onUnpick={(id) => unpick(peer, [id])} onCancelReply={() => setReplies(peer, [])}
     onSent={(m) => { sentDraftAnswers(peer, m); pinned.current = true; refresh(); }} off={off} />;
   // either side blocks the other (Mail hub 2.6.0): the composer gives way to the bar that says so
   // a block wins; then a lockdown that doesn't list us (Mail hub 2.6.0): they can't be messaged
-  const blockBar = c?.blocked || c?.blocked_by ? <BlockBar peer={peer} c={c} /> : !canMessage(c) ? <LockBar peer={peer} c={c} /> : null;
+  const blockBar = c?.blocked || c?.blocked_by ? <BlockBar peer={contact} c={c} /> : !canMessage(c) ? <LockBar peer={contact} c={c} /> : null;
+  // A thread none of our hubs holds any more cannot be written in: the bar says so in place of the box. A closed
+  // thread keeps its box, under one line that says sending reopens it (the hub does that): nothing is disabled.
+  const threadBar = (text: string) => <div className="block-bar lock" role="status" data-thread-note={threadGone ? "gone" : "closed"}><Icon name="thread" /><span>{text}</span></div>;
+  // what is left of a removed thread: its note in place of the box. The draft that was being written in it is
+  // there as an unsent message (the core keeps it so, store_threads.rs `dissolve`), to read and copy
+  const leftover = !!threadName && isLeftover(threadName);
+  const leftBar = threadBar(THREAD_LEFT_NOTE);
+  const bottom = blockBar ?? (leftover ? leftBar : threadGone ? threadBar(THREAD_GONE_NOTE) : threadInfo && !threadInfo.open ? <>{threadBar(THREAD_CLOSED_NOTE)}{composer}</> : composer);
   const jumpBtn = <button className={"jump" + (far ? "" : " hide")} onClick={toBottom} title="Jump to the newest message" aria-label="Jump to the newest message"><Icon name="arrow_down" /></button>;
-  const copyAddr = () => copyText("@net:" + peer, "Address copied");
+  const copyAddr = () => copyText("@net:" + contact, "Address copied");
   // desktop right-click on the header's avatar or name (user 2026-11-10): what a click does, Copy mention, Mark read (when unread), Re-fetch, Close DM
   const headMenu = (e: { preventDefault(): void; clientX: number; clientY: number }) => {
     e.preventDefault();
     const unread = getSnap().chats.find((x) => x.peer === peer)?.unread ?? 0;
     openMenu(e.clientX, e.clientY, [
       ...(onContact ? [{ label: "Contact info", icon: "info" as const, run: onContact }] : []),
-      { label: "Copy mention", icon: "copy" as const, run: () => void copyText(mentionWireToken(peer), "Mention copied") },
+      { label: "Copy mention", icon: "copy" as const, run: () => void copyText(mentionWireToken(contact), "Mention copied") },
+      // "New thread…" with this contact, and for a thread its Close or Reopen (docs/threads.md); Mark read and
+      // Re-fetch act on the chat on screen, Close DM on the contact with its threads
+      newThreadEntry(contact, c, hubs),
       ...(unread > 0 ? [markReadEntry(peer)] : []),
-      { label: REFETCH_LABEL, icon: "history" as const, run: () => void refetchChat(peer) },
+      // (what is left of a removed thread is on no hub: there is nothing to fetch again)
+      ...(threadName && isLeftover(threadName) ? [] : [{ label: REFETCH_LABEL, icon: "history" as const, run: () => void refetchChat(peer) }]),
+      ...(threadInfo ? [threadOpenEntry(threadInfo)] : []),
       ...(onCloseDm ? [{ label: "Close DM", icon: "close" as const, run: onCloseDm }] : []),
       "sep" as const,
-      blockEntry(peer, c, hubs),
+      blockEntry(contact, c, hubs),
     ]);
   };
 
@@ -637,10 +690,10 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
           <div className="appbar">
             <button className="icon-btn" onClick={onBack} aria-label="Back"><Icon name="back" /></button>
             <div className="who" onClick={onContact} role="button" tabIndex={0} title="Contact info" onKeyDown={onContact ? pressKeys(onContact) : undefined}>
-              <PeerAvatar address={peer} c={c} hubs={hubs} size={40} dm />
+              <PeerAvatar address={contact} c={c} hubs={hubs} size={40} dm />
               <div className="t">
-                <span className="n"><span className="ell">{name}</span> <KindGlyph kind={kind} /></span>
-                <span className="s">{p.state === "disconnected" ? <Icon name="cloud_off" /> : null}{p.short}{viaLabel && hubs.length > 1 ? " · " + viaLabel : ""}</span>
+                <span className="n"><span className="ell">{name}</span> <KindGlyph kind={kind} />{threadName ? <span className="tname" title={"Thread " + shownThread(threadName)}><Icon name="thread" /><span className="ell">{shownThread(threadName)}</span></span> : null}</span>
+                <span className="s">{p.state === "disconnected" ? <Icon name="cloud_off" /> : null}{p.short}{tstatus ? " · " + tstatus.text : ""}{viaLabel && hubs.length > 1 ? " · " + viaLabel : ""}</span>
               </div>
             </div>
             <button className="icon-btn" onClick={onMenu} aria-label="More"><Icon name="more_vert" /></button>
@@ -657,7 +710,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
           <div className="timeline" ref={tl} onScroll={onScroll} {...touch} {...gestureHandlers}><div>{rows}{typingNow ? <TypingRow name={name} /> : null}</div></div>
           {jumpBtn}
         </div>
-        {blockBar ?? composer}
+        {bottom}
       </div>
     );
   }
@@ -665,20 +718,23 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
   return (
     <section className="conv" role="main" ref={conv} onKeyDown={keys}>
       <div className="conv-head">
-        <span className="conv-av" onClick={onContact} onContextMenu={headMenu} title="Contact info"><PeerAvatar address={peer} c={c} hubs={hubs} size={40} dm /></span>
+        <span className="conv-av" onClick={onContact} onContextMenu={headMenu} title="Contact info"><PeerAvatar address={contact} c={c} hubs={hubs} size={40} dm /></span>
         <div className="who" onClick={onContact} onContextMenu={headMenu} title="Contact info">
-          <div className="n1"><span className="name">{name}</span>{c ? <KindChip kind={kind} /> : null}</div>
+          <div className="n1"><span className="name">{name}</span>{c ? <KindChip kind={kind} /> : null}
+            {threadName ? <span className="tname" title={"Thread " + shownThread(threadName)}><Icon name="thread" /><span className="ell">{shownThread(threadName)}</span></span> : null}
+            {tstatus ? <span className={"crow-tstat " + tstatus.kind}>{tstatus.text}</span> : null}</div>
           <div className="n2" ref={line}>
             <PresText c={c} hubs={hubs} dm />
             <span className={"sep" + gone(parts.addr)} />
-            <span className={"mono ell" + gone(parts.addr)}><Addr a={peer} net /></span>
+            <span className={"mono ell" + gone(parts.addr)}><Addr a={contact} net /></span>
             {routed ? <><span className={"sep" + gone(parts.hub)} /><HubChip peer={peer} route={route} who={name} /></>
               : via ? <><span className={"sep" + gone(parts.hub)} /><span className="chip hubchip" title={"Messages go through hub " + via.name}>via {via.name}</span></> : null}
           </div>
         </div>
-        <button className="icon-btn" onClick={() => void refetchChat(peer)} title={REFETCH_LABEL} aria-label={REFETCH_LABEL}><Icon name="history" /></button>
+        {threadName && isLeftover(threadName) ? null : <button className="icon-btn" onClick={() => void refetchChat(peer)} title={REFETCH_LABEL} aria-label={REFETCH_LABEL}><Icon name="history" /></button>}
         <button className="icon-btn" onClick={copyAddr} title="Copy address" aria-label="Copy address"><Icon name="copy" /></button>
         <button className={"icon-btn" + (infoOn ? " on" : "")} onClick={onContact} title="Contact info (Ctrl+I)" aria-label="Contact info" aria-pressed={!!infoOn}><Icon name="info" /></button>
+        {threadInfo ? <button className="icon-btn" onClick={() => void setThreadOpen(threadInfo, !threadInfo.open)} title={threadInfo.open ? "Close thread (for both sides)" : "Reopen thread"} aria-label={threadInfo.open ? "Close thread" : "Reopen thread"}><Icon name={threadInfo.open ? "check_circle" : "restart"} /></button> : null}
         {onCloseDm ? <button className="icon-btn" onClick={onCloseDm} title="Close DM (keep history)" aria-label="Close DM"><Icon name="close" /></button> : null}
       </div>
       <div className="tl-wrap">
@@ -687,7 +743,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
           onMouseDown={() => { userMoves(); if (hlRef.current) leaveHl(); }} {...gestureHandlers} onKeyDown={userMoves}
           onBlur={(e) => { if (hlRef.current && document.hasFocus() && !e.currentTarget.contains(e.relatedTarget as Node | null)) leaveHl(); }}><div className="tl-inner">{rows}{typingNow ? <TypingRow name={name} /> : null}</div></div>
         {jumpBtn}
-        {dragging ? <DropZone lim={limitFor(c, hubs)} /> : null}
+        {dragging ? <DropZone lim={limitFor(c, hubs, threadName ? threadInfo?.hubs ?? [] : null, route?.pinned ?? route?.next)} /> : null}
       </div>
       {sel.length ? (
         <div className="selbar" role="toolbar" aria-label="Selected messages">
@@ -698,7 +754,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onContactInfo, 
           <button className="icon-btn" onClick={() => setSel([])} title="Clear selection (Esc)" aria-label="Clear selection"><Icon name="close" /></button>
         </div>
       ) : null}
-      {blockBar ?? composer}
+      {bottom}
       <div className="sr" role="status" aria-live="polite">{said}</div>
     </section>
   );
