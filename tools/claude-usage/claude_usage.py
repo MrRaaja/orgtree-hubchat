@@ -8,7 +8,7 @@ A stock Hubchat just shows a contact with a readable about line. docs/usage-limi
 Modes:
   claude_usage.py statusline   Claude Code statusLine command: reads the status-line JSON on stdin,
                                prints a short line ("5h 23% · wk 79% · Fable 72%"), keeps the JSON's
-                               rate_limits as a fallback, and starts a publish at most once a minute.
+                               rate_limits as a fallback, and starts a publish at most every 10 minutes.
   claude_usage.py publish      Reads the limits and sets the about line when it changed.
   claude_usage.py show         Prints what publish would send, sends nothing.
 
@@ -34,7 +34,7 @@ CREDS = os.path.join(HOME, ".claude", ".credentials.json")
 STATE = os.path.join(HOME, ".cache", "claude-usage")
 HUBTOOL = os.path.join(HOME, ".orgtree", "hubtool", "hubtool.py")
 CLIENTS = os.path.join(HOME, ".orgtree", "hub-clients", "clients.sqlite3")
-EVERY = 60  # seconds between publishes started by the status line
+EVERY = 600  # seconds between publishes started by the status line (user 2026-12-04 13:31Z: every 10 min)
 TAG = "hcu1"
 
 
@@ -205,7 +205,7 @@ def statusline():
             json.dump(d["rate_limits"], f)
     try:
         f = os.path.join(STATE, "shown.json")
-        shown = json.load(open(f)) if now - os.path.getmtime(f) < 600 else []
+        shown = json.load(open(f)) if now - os.path.getmtime(f) < 1800 else []
     except (OSError, ValueError):
         shown = []
     print(short_line([tuple(x) for x in shown] or from_statusline(d.get("rate_limits"), now)))

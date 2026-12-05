@@ -18,7 +18,7 @@ Claude Code (statusLine) ──> claude_usage.py ──> hub profile "about" of 
 1. `tools/claude-usage/claude_usage.py statusline` is the Claude Code status-line command. Each
    time any session's status line runs (every reply, and at each window's reset) it prints a short
    line (`5h 23% · wk 79% · Fable 72%`), keeps the status-line `rate_limits` as a fallback, and at
-   most once a minute starts `claude_usage.py publish` in the background.
+   most every 10 minutes starts `claude_usage.py publish` in the background.
 2. `publish` reads the limits, builds the about line and, when it changed (or every 30 minutes, so
    Hubchat can tell the numbers are fresh), sets it with `POST /api/profile {about}` as the hub
    identity `claude-usage` (registered once through hubtool; its secret stays in hubtool's store).
