@@ -678,6 +678,28 @@ pub fn hc_chats() -> R<Vec<ChatSummary>> {
     core::get()?.store.chats().map_err(s)
 }
 
+/// Every thread this device knows (Mail hub 2.7.0), merged over the hubs
+/// that hold it. A thread's messages are the chat `<contact>/<thread>`.
+#[tauri::command]
+pub fn hc_threads() -> R<Vec<hubchat_core::store::Thread>> {
+    core::get()?.store.threads().map_err(s)
+}
+
+/// Make the thread `thread` with `contact` on a hub of ours that has
+/// threads. `existed`: the hub already had it, and nothing was made.
+#[tauri::command]
+pub async fn hc_create_thread(contact: String, thread: String) -> R<hubchat_core::engine::Created> {
+    let e = engine()?;
+    on_core(async move { e.create_thread(&contact, &thread).await.map_err(s) }).await
+}
+
+/// Close (`open` false) or reopen a thread, for both sides: shown at once,
+/// told to every hub that holds it.
+#[tauri::command]
+pub fn hc_set_thread_open(contact: String, thread: String, open: bool, of: Option<String>) -> R<()> {
+    engine()?.set_thread_open_of(&contact, &thread, open, of.as_deref()).map_err(s)
+}
+
 #[tauri::command]
 pub fn hc_shortcut_theme(dark: bool) -> R<()> {
     #[cfg(target_os = "android")]
@@ -772,17 +794,20 @@ pub struct SendRequest {
     replies: Vec<String>,
     #[serde(default)]
     answers: Vec<hubchat_core::questions::Answer>,
+    /// the thread the message was written in (`Thread.of`), as the window held it at Send
+    #[serde(default)]
+    of: Option<String>,
 }
 
 #[tauri::command]
 pub async fn hc_send(msg: SendRequest) -> R<()> {
-    let SendRequest { msg, replies, answers } = msg;
+    let SendRequest { msg, replies, answers, of } = msg;
     let c=core::get()?;
     let _admission=c.file_admission(!msg.attachments.is_empty() || msg.body.len() as u64>hubchat_core::engine::BODY_INLINE_MAX);
     let e=engine()?;
     let reply = hubchat_core::questions::ReplyMeta { replies, answers };
     // Own preparation even if the invoking view/command goes away.
-    c.rt.spawn(async move { let _admission=_admission; e.send_with(msg, reply).await.map_err(s) }).await.map_err(s)?
+    c.rt.spawn(async move { let _admission=_admission; e.send_from(msg, reply, of).await.map_err(s) }).await.map_err(s)?
 }
 
 #[tauri::command]
@@ -802,13 +827,13 @@ pub async fn hc_forward_check(ids: Vec<String>) -> R<Vec<hubchat_core::forward::
 /// Forward the stored message `source` to `peer` as the new message `id`.
 /// The core builds it from its own row: no text and no path comes from the UI.
 #[tauri::command]
-pub async fn hc_forward(id: String, peer: String, source: String) -> R<()> {
+pub async fn hc_forward(id: String, peer: String, source: String, of: Option<String>) -> R<()> {
     let c=core::get()?;
     // its files are copied, and one that is only on a hub is downloaded first
     let _admission=c.file_admission(true);
     let e=engine()?;
     // Own preparation even if the invoking view/command goes away.
-    c.rt.spawn(async move { let _admission=_admission; e.forward(&id, &peer, &source).await.map_err(s) }).await.map_err(s)?
+    c.rt.spawn(async move { let _admission=_admission; e.forward_of(&id, &peer, &source, of.as_deref()).await.map_err(s) }).await.map_err(s)?
 }
 
 #[tauri::command]
@@ -922,8 +947,9 @@ pub fn hc_draft(peer: String) -> R<Option<String>> {
 }
 
 #[tauri::command]
-pub fn hc_set_draft(peer: String, body: String) -> R<()> {
-    core::get()?.store.set_draft(&peer, &body).map_err(s)
+pub fn hc_set_draft(peer: String, body: String, of: Option<String>) -> R<()> {
+    // `of`: the thread the box is open on; a save for a thread that has gone is not kept (docs/threads.md)
+    core::get()?.store.set_draft_of(&peer, &body, of.as_deref()).map_err(s)
 }
 
 /// A chat's unsent replies and picked options (they survive a restart).
@@ -933,8 +959,8 @@ pub fn hc_draft_answers(peer: String) -> R<Option<hubchat_core::store::DraftAnsw
 }
 
 #[tauri::command]
-pub fn hc_set_draft_answers(peer: String, answers: hubchat_core::store::DraftAnswers) -> R<()> {
-    core::get()?.store.set_draft_answers(&peer, &answers).map_err(s)
+pub fn hc_set_draft_answers(peer: String, answers: hubchat_core::store::DraftAnswers, of: Option<String>) -> R<()> {
+    core::get()?.store.set_draft_answers_of(&peer, &answers, of.as_deref()).map_err(s)
 }
 
 /// Question cards in a chat and the first answer to each, however far back

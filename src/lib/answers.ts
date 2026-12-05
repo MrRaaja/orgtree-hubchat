@@ -23,14 +23,29 @@ export function useDraftAnswers(peer: string): DraftAnswers {
 export async function loadDraftAnswers(peer: string): Promise<void> {
   if (cache.has(peer)) return;
   const mine = generation;
+  // ...and one a thread started is dropped when another thread has the name by the time it lands (review
+  // 2026-12-04, second batch: an old thread's reply targets came back into its replacement)
+  const of = threadOf.get(peer);
   const d = await api.draftAnswers(peer).catch(() => null);
-  if (mine !== generation || cache.has(peer) || !d || (!d.replies.length && !Object.keys(d.picks).length)) return;
+  if (mine !== generation || of !== threadOf.get(peer) || cache.has(peer) || !d || (!d.replies.length && !Object.keys(d.picks).length)) return;
   cache.set(peer, { replies: d.replies, picks: d.picks }); changed();
+}
+
+// Which thread each thread chat's answers were picked in (`Thread.of`). Another thread under the same name is
+// another conversation: what was held for the first is dropped here (the core keeps it with what is left of the
+// removed thread), and a save says which thread it is for, so a late one is not kept for the other.
+const threadOf = new Map<string, string>();
+/** The chat's window says which thread it shows (undefined: not known yet, or a main conversation). */
+export function noteThreadOf(peer: string, of: string | undefined) {
+  if (!of) return;
+  const was = threadOf.get(peer);
+  threadOf.set(peer, of);
+  if (was && was !== of && cache.delete(peer)) changed();
 }
 
 function save(peer: string, d: DraftAnswers) {
   cache.set(peer, d); changed();
-  void api.setDraftAnswers(peer, d).catch(() => {});
+  void api.setDraftAnswers(peer, d, threadOf.get(peer)).catch(() => {});
 }
 
 /** Replace the held targets (explicit reset/Cancel All). */
@@ -87,5 +102,6 @@ export function sentDraftAnswers(peer: string, m: Pick<NewOutgoing, "reply_to" |
  *  reads still on their way. */
 export function forgetDraftAnswers() {
   generation += 1;
+  threadOf.clear();
   cache.clear(); changed();
 }

@@ -18,7 +18,8 @@ export interface Local {
 
 export interface Deps {
   /** crash recovery: the draft is saved before the send, as before */
-  saveDraft(peer: string, body: string): Promise<void>;
+  /** (the whole message: a thread's draft save says which thread it was written in, `m.of`) */
+  saveDraft(m: NewOutgoing): Promise<void>;
   send(m: NewOutgoing): Promise<void>;
   /** after the core has it: clear the draft, refresh the chat list */
   sentOk(m: NewOutgoing): Promise<void> | void;
@@ -69,7 +70,7 @@ export class Outgoing {
     this.runs.set(m.id, token);
     const live = () => this.runs.get(m.id) === token && this.isLocal(m.id);
     try {
-      await this.d.saveDraft(m.peer, m.body);
+      await this.d.saveDraft(m);
       if (!live()) return;
       await this.d.send(m);
       if (!live()) return;
@@ -90,6 +91,12 @@ export class Outgoing {
     void this.run(found.msg);
   }
 
+  /** The message of a local row, left where it is. */
+  find(id: string): NewOutgoing | null {
+    for (const rows of this.byPeer.values()) { const row = rows.find((r) => r.msg.id === id); if (row) return row.msg; }
+    return null;
+  }
+
   /** Discard: the bubble goes; the message is returned so the caller can restore it into an empty composer. */
   discard(id: string): NewOutgoing | null {
     for (const [peer, rows] of this.byPeer) {
@@ -100,6 +107,33 @@ export class Outgoing {
       return row.msg;
     }
     return null;
+  }
+
+  /** A row whose conversation is GONE (`gone`: the thread it was written in was removed; another may have its name
+   *  now) leaves this window's rows once THE CORE KEEPS WHAT IT HOLDS (`kept`), because then it is read, copied and
+   *  removed where the core keeps it, in what is left of the removed thread, and must not show under the thread
+   *  that took the name (known issue 6; review 2026-12-04, @threads-neon HC-A3-1). Two kinds of row are asked about:
+   *   - a FAILED one. The core rejected the send, so it never stored the message; but the message was saved as the
+   *     thread's draft before the send, and the core parks that draft under what is left of the thread;
+   *   - one the core HAS (`sent`) that no read settled before the thread went: the stored message moved, and the
+   *     row here would wait for a read of the new thread for good, with no Retry and no Discard.
+   *  A send still on its way (not failed, not yet sent) is left alone. A row the core does not keep stays, so its
+   *  text is never lost: Discard removes it (store.ts `discardLocal`). Returns the ids that went. */
+  async dropMoved(gone: (m: NewOutgoing) => boolean, kept: (m: NewOutgoing) => Promise<boolean>): Promise<string[]> {
+    const asked = (r: Local) => (r.phase === "failed" || r.sent) && gone(r.msg);
+    const went: string[] = [];
+    for (const m of [...this.byPeer.values()].flat().filter(asked).map((r) => r.msg)) {
+      let has = false;
+      try { has = await kept(m); } catch { continue; }
+      if (!has) continue;
+      // still held, and still a row that is asked about: a Retry or a Discard in the meantime has the last word
+      const rows = this.rows(m.peer);
+      if (!rows.some((r) => r.msg.id === m.id && asked(r))) continue;
+      this.runs.delete(m.id);
+      this.set(m.peer, rows.filter((r) => r.msg.id !== m.id));
+      went.push(m.id);
+    }
+    return went;
   }
 
   /** A read returned these stored ids: their local rows go (the stored row replaces the local one in place). */

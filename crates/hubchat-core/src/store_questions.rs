@@ -68,10 +68,25 @@ impl Store {
     }
 
     pub fn set_draft_answers(&self, peer: &str, d: &DraftAnswers) -> Result<()> {
+        self.set_draft_answers_of(peer, d, None)
+    }
+
+    /// `set_draft_answers` from a chat's window: `of` is the thread they were picked in (`Thread.of`). A save
+    /// that comes after that thread went and another took its name changes nothing (as `set_draft_of`).
+    pub fn set_draft_answers_of(&self, peer: &str, d: &DraftAnswers, of: Option<&str>) -> Result<()> {
         if d.replies.len() > MAX_HELD || d.picks.len() > MAX_HELD || d.picks.values().any(|p| p.len() > crate::questions::MAX_OPTIONS) {
             return Err(Error::Invalid("too many replies or answers at once".into()));
         }
         self.with(|c| {
+            if let (contact, Some(thread)) = crate::chat::split(peer) {
+                // only for the conversation that is there now: another's keeps nothing, and a thread this device
+                // does not have keeps none at all, named or not (as `set_draft_of`; review 2026-12-04, HC-20)
+                match (super::store_threads::of(c, contact, thread)?, of) {
+                    (None, _) => return c.execute("DELETE FROM draft_answers WHERE peer=?", [peer]).map(|_| ()),
+                    (Some(now), Some(of)) if now != of => return Ok(()),
+                    _ => {}
+                }
+            }
             if d.replies.is_empty() && d.picks.is_empty() {
                 c.execute("DELETE FROM draft_answers WHERE peer=?", [peer]).map(|_| ())
             } else {

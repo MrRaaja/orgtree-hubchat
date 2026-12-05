@@ -46,6 +46,8 @@ pub fn chosen_language(store: &Store) -> String {
 pub(super) struct Held {
     peer: String,
     id: String,
+    /// the conversation the message was accepted into (`Engine::accepted_of`): kept while the notification waits
+    of: String,
     quiet: bool,
     until_ms: u64,
 }
@@ -224,8 +226,10 @@ impl Engine {
             let came = hub_ms(&m.env.received_at).map(|t| t - self.offset(url)).unwrap_or(now);
             let until = (came.min(now) + NOTICE_WAIT_MS).max(0);
             if until > now {
+                let peer = m.chat_key(&self.me.address());
                 self.held.lock().unwrap().push(Held {
-                    peer: m.env.from.clone(),
+                    of: self.accepted_of(&peer, &m.env.id),
+                    peer,
                     id: m.env.id.clone(),
                     quiet,
                     until_ms: until as u64,
@@ -244,7 +248,10 @@ impl Engine {
             }
             None => notice_text(&m.env.body, m.translation.as_ref()),
         };
-        self.host.event(self.incoming_event(m.env.from.clone(), m.env.id.clone(), preview, quiet));
+        // the chat it came into: a thread's notification names and opens the thread
+        let peer = m.chat_key(&self.me.address());
+        let of = self.accepted_of(&peer, &m.env.id);
+        self.host.event(self.incoming_event(peer, m.env.id.clone(), of, preview, quiet));
     }
 
     /// A translation's outcome came for mail already here: a held
@@ -277,7 +284,9 @@ impl Engine {
             if msg.qa.forward.is_some() {
                 preview = crate::forward::notice(&preview);
             }
-            self.host.event(self.incoming_event(h.peer, h.id, preview, h.quiet));
+            // with the conversation it was accepted into: `incoming_notice` offers a reply only while the message
+            // is still in that chat and the thread is still that conversation
+            self.host.event(self.incoming_event(h.peer, h.id, h.of, preview, h.quiet));
         }
         let next = keep.iter().map(|h| h.until_ms).min();
         self.held.lock().unwrap().extend(keep);

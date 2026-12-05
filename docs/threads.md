@@ -1,0 +1,250 @@
+# Threads (Hubchat 1.6.0)
+
+A thread is a named side conversation with one contact (Mail hub 2.7.0, hub feature `threads`). This guide says what
+the window shows of threads, how that is built, how it is tested and what is not there yet. The core's side (the
+catalog, sending, sync, several hubs) is in `crates/hubchat-core/src/engine_threads.rs`, `store_threads.rs` and
+`chat.rs`.
+
+## A chat and its key
+
+A chat is the main conversation with a contact or one of its threads. Its **key** is the contact's address for the
+main conversation, exactly as before threads, and `<address>/<thread>` for a thread (`src/lib/chatkey.ts`: `chatKey`,
+`contactOf`, `threadOf`, `validThread`, `slugify`). An address never holds a `/`, so a key splits one way.
+
+- Whatever is per conversation goes by the **key**: messages, drafts, unread counts, typing, the send queue, the
+  `peer` of a command or an event, what `api.uiState` reports as on screen, Mark read, Re-fetch, the hub picker.
+- Whatever is about the **contact** goes by `contactOf(key)`: name, picture, kind, presence, blocks, lockdown, the
+  mention token, Contact info, Block, Close DM.
+
+`api.threads()` lists every thread this device knows, open and closed, merged over the hubs that hold it
+(`Snap.threads`, re-read on the events `threads`, `hub` and `attached`). A chat key whose thread is not in that list
+is a thread none of our hubs holds any more: its messages stay, and nothing can be sent in it.
+
+## What the user sees
+
+### The list
+
+Under a contact's row come its threads, indented, each with the thread mark, its name, its last message and time, and
+its own unread count and "question waiting" mark. A click on the contact opens its main conversation; a click on a
+thread opens the thread.
+
+- Every open thread shows, and ONLY open threads do (user 2026-12-04: "closed threads should just disappear"; "a
+  thread should only be visible in hubchat if its open"). A closed thread, or one no hub holds any more, has no
+  row: not with unread mail, not while it is the chat on screen, not in a search; and what is in it is not
+  counted on its contact's row. "New thread…" with that name reopens it and opens it. A thread that is closed
+  while its chat is on screen gives way to its contact's main conversation.
+- Threads are ordered by newest activity (a thread without a message here: when it was made). Contacts are ordered by
+  the newest activity in any of their chats.
+- A contact with a thread row always has its own row, with "No messages yet" when its main conversation is empty.
+- An open thread shows with its contact even when no message was ever exchanged with them: a thread someone just
+  made is there at once on both sides, on a new device too. Only a contact whose DM was closed on this device stays
+  out with its threads until mail comes, it is opened or a search finds the thread (the core says which contacts
+  those are: `Thread.closed_dm`). A contact whose only chat is a closed thread's is not brought into the list by it.
+- What is left of a removed thread, **<name> (removed)**, always shows. See "A removed thread".
+
+### Folding
+
+A contact with thread rows has a fold arrow on its row. Folding hides only the quiet threads: one with unread mail or
+a waiting question, and the one on screen, stay. A double click on the contact's row does what the arrow does. The
+folded arrow says how many it hides. The state is kept per
+contact on this device (`localStorage`, key `hubchat.threads.folded`, a JSON list of addresses); a contact not in it
+shows its threads. "New thread…" unfolds its contact.
+
+### Search and filters
+
+The search box matches a contact's name and address as before, and the **names** of open threads, with or without
+messages here, whatever their contact. Typed words match as the name they would become ("Release notes" finds
+`release-notes`). A thread found shows under its contact though folded. A closed thread is not found.
+All / Agents / People go by the contact, and the chips count contacts.
+
+### Counts
+
+A contact's row counts its main conversation, a thread's row the thread. The collapsed list shows one avatar per
+contact, selected while any of its chats is open, with the total of its main conversation and all its threads, every
+message once.
+
+### New thread…
+
+"New thread…" is in every contact menu (a chat row, the collapsed list, the Directory, New chat), in a conversation
+header's menu (desktop: right-click on the avatar or name; Android: the menu sheet) and in Contact info. It puts a
+**draft row** under the contact in the chat list, with the cursor in a name field. Nothing goes to a hub yet.
+
+- **Enter** or the **checkmark** makes the thread, and its chat opens.
+- **Escape**, or a click or tap anywhere else in the window, discards the draft, with or without text. When the
+  whole window goes to the background, an empty draft goes and one with text stays. The row has no x (user
+  2026-12-04).
+- The field has no standing hint. A note appears only when there is something to say, drawn over what lies below
+  the row so the list does not move: the rule of a name with the name the thread will get, while what was typed
+  holds something a name cannot have; or that nothing of it can be kept. It goes again once the name is valid.
+  Names are lowercase letters and digits in groups joined by single hyphens, up to 64 characters.
+- A name already taken with this contact makes nothing and says nothing: the row's button shows an **arrow** in
+  place of the checkmark, and Enter or the arrow opens that thread (user 2026-12-04). A CLOSED thread is reopened
+  first, for both sides, and then opens: what the window shows is open ("if its visible on hubchat, its open, if
+  its not open, it isnt visible"). A name this device had not heard of but a hub has is opened the same way, on
+  the hub's own answer. A refused reopen keeps the draft with the reason.
+- A hub's refusal is shown in the same note and the draft stays.
+- The entry is off, with the reason, when the contact is on none of our hubs or none of the hubs that list it has
+  threads.
+
+### Close and reopen
+
+"Close thread" and "Reopen thread" are in the thread row's menu, in the conversation header (desktop: a button and
+the header's menu; Android: the menu sheet). Both act for both sides. A closed thread leaves the list at once, and
+its chat leaves the screen for the contact's main conversation. (The closed-thread line over the message box is
+still there for a chat that shows a closed thread for a moment: "This thread is closed. Sending a message
+reopens it.") "Close DM" keeps its meaning: it hides the contact with its threads on this device.
+
+A close or reopen is sent with the revision the thread had when it was picked. If the other side changed the thread
+in the meantime the hub refuses it, the thread keeps the state it has, and the app says so once ("The thread … was
+reopened on the other side in the meantime, so it stays open.").
+
+### A removed thread
+
+When no hub has a thread any more (its contact's address went to another owner, or left), its messages join the
+contact's main conversation as history. What was NEVER SENT in it does not: a queued or failed message and the draft
+stay the thread's own, under **<name> (removed)** in the list (key `<address>/<name>~<n>`; `~` is in no thread name).
+A queued message there is marked failed with "This thread was removed before the message was sent. It was not sent
+anywhere else: copy what you still need into another conversation." and cannot be retried; nothing in
+it is ever sent to the main conversation or to a thread made later under the same name. The draft is kept there as
+an unsent message too, so it is found and can be copied after a restart, and a late save of the box that was open on
+the thread keeps nothing (a thread this device does not have keeps no draft). In place of the message box the
+conversation says that nothing can be sent from here. A message in a thread is sent with the thread's own id
+(`thread_ref`), so a hub never files it in another thread of the same name.
+
+### Inside a thread
+
+The header shows the contact, then the thread's name with the thread mark, and the thread's status. Sending, replying,
+Mark read, Re-fetch and the hub picker act on the thread. The thread row's menu has Open, Mark read (when unread),
+Copy link, Re-fetch older messages and Close thread or Reopen thread.
+
+Contact info is the contact's, from any of its chats. Its Files list holds the files of the main conversation and of
+every thread, oldest first, a thread's file with the thread's name; "Show in chat" opens the message in its own chat.
+
+### Status
+
+A thread reads **Closed** beside its name in its header when it is closed or no hub holds it any more (a closed
+thread has no row in the chat list; what is left of a removed thread has one, and reads Closed there). An open thread reads nothing: there is no Active, Inactive or Active now (user 2026-12-04: "just remove
+the whole "active / active now" labels from threads generally, just keep the "last seen" info"). What the other
+side reports of a thread (`listening`, `active_now`) is still received and stored; nothing shows it.
+
+The presence dot and the "last seen" line stay on the contact.
+
+### Links and notifications
+
+- `hubchat://chat?to=<address>&thread=<name>` names a thread (`chatLink(address, thread)`). The chat's key in `to` is
+  read too, as a desktop notification's link carries it. A link without a thread is the main conversation.
+- A link that names a thread this device does not have, or a name that is no thread name, never opens the main
+  conversation in its place: the app says "That thread isn't on this device." and, on desktop, searches the list for
+  the contact.
+- Hubchat Web: a notification's address is `…#/chat/<address>/<thread>` for a thread (`navigateChat`).
+
+### Thread references
+
+`@thread:<org>/<contact address>/<name>` in a message is a chip (`src/lib/orgtreeRefs.ts`). When the message's
+contact is an org whose address starts with `<org>.` and `<contact address>` is the reader's own address, the
+reference is the reader's own thread with that org: Hubchat opens it, on every platform. If this device does not have
+that thread the chip is muted and says so; nothing opens in its place. Any other `@thread:` reference is Orgtree's
+chip, like the other kinds. The grammar's cases are in `tools/orgtree-thread-tokens.json`, written here by hand; they
+are to be mirrored in Orgtree's own fixture, and that file then goes.
+
+## How it is built
+
+| File | What |
+| --- | --- |
+| `src/lib/chatkey.ts` | keys and names |
+| `src/lib/threads.ts` | everything that is decided, with no DOM and no store: `chatList` (rows, order, folding, search, counts), `threadStatus`, the draft row's reducer, `draftView`, `submitDraft`, `openExisting`, the texts |
+| `src/lib/threadui.ts` | the state and the calls: fold store, the one draft row, `submitThreadDraft`, the menu entries (`newThreadEntry`, `threadEntries`, `threadOpenEntry`) |
+| `src/components/ChatList.tsx` | `useFilteredChats`, `ChatRows` (contact rows, thread rows, the draft row), `RailRows` |
+| `src/components/Conversation.tsx` | the header, the status label, the closed and history-only notes |
+| `src/lib/chatlink.ts` | links and notification addresses that name a thread |
+| `src/lib/orgtreeRefs.ts` | the `@thread:` reference |
+| `src/lib/store.ts` | `Snap.threads`, `refreshThreads` |
+
+## Tests
+
+Pure logic, run with Node (`node --test <file>`):
+
+- `tools/threads-list.test.ts`: the list (open threads only), folding, search (message-less threads included), filters, counts,
+  a new thread of a contact with no messages, what is left of a removed thread, Forward to's thread rows.
+- `tools/threads-draft.test.ts`: the draft row: Enter, the checkmark, Escape, a click elsewhere, the window in the
+  background, a name that is taken, refusals, and when the rule of a name shows.
+- `tools/threads-status.test.ts`: the status wording, in the header and in the list.
+- `tools/chatlink-threads.test.ts`: links and the Hubchat Web address.
+- `tools/orgtree-thread-tokens.test.ts`: the `@thread:` grammar and the own-thread decision.
+- `tools/forward.test.ts`: a forwarded message's header in a thread.
+
+Synthetic mounted checks cover selected desktop and Android renderer interactions. Those checks exercise the browser layouts and component behavior.
+
+## Limits
+
+- Forward to offers a contact's open threads under the contact; a closed thread is not offered (sending would reopen
+  it for both sides).
+- The browser mock (`src/lib/mock.ts`) seeds no threads: one made in it lasts for that run.
+- Thread names take lowercase Latin letters and digits only.
+
+## Rules for changes
+
+Moved here from AGENTS.md on 2026-12-04. The window rules below reflect the final 1.6.0 behavior.
+
+- 2026-12-04: Threads, review round 1. (1) A thread no hub has any more
+  (`store_threads.rs` `dissolve`) gives only its SENT history to the main
+  conversation. Unsent outgoing rows, the draft and its answers move to the
+  leftover key `<contact>/<thread>~<n>` (`chat::gone`; `~` is in no thread
+  name, so nothing there can be sent and a later thread of the same name
+  starts empty); queued rows fail with `chat::THREAD_GONE` and `retry`
+  refuses them. Never rewrite an unsent row's peer to the contact: it would
+  go out as plain mail. A thread message is sent with `thread_ref`, the
+  hub's id of the thread this device holds. (2) Close/reopen is sent with
+  the revision the choice was made at (`threads.owed_rev`); on the hub's
+  409 the hub's state stays and `Event::ThreadKept` says so once. (3) The
+  list shows an open catalog thread with its contact even with no chat,
+  unless `Thread.closed_dm`; leftovers always show. (4) One line that names
+  a chat (notification, Jump List, transfer notice) uses `chat::titled`
+  ("Name · thread"), never the raw key. [review 2026-12-04 by threads-astra
+  and threads-neon; tests: `engine_thread_gone_tests.rs`, `store_threads.rs`
+  tests, tools/threads-list.test.ts]
+
+- 2026-12-03: Threads in the window (Hubchat 1.6.0; docs/threads.md). A
+  chat is a contact's main conversation or one of its threads. Its KEY
+  (`lib/chatkey.ts`) is what every per-conversation thing goes by (messages,
+  drafts, unread, typing, the send queue, a command's or event's `peer`);
+  `contactOf(key)` is what everything about the CONTACT goes by (name,
+  picture, presence, blocks, mention, Contact info, Close DM): never look a
+  key up in `byAddr`. What the list shows is decided in `lib/threads.ts`
+  (`chatList`), which keeps no DOM, no store and no import but
+  `./chatkey.ts`, because Node runs it: open threads under their contact; closed
+  threads stay out of the list and search. Folding (per contact,
+  `localStorage` `hubchat.threads.folded`) hides only quiet threads. Search
+  matches open thread names. Open threads show no activity label.
+  "New thread…" opens ONE draft row in the list (`lib/threadui.ts`):
+  Enter or the row action submits the name. Entering an existing open
+  name opens its thread. Entering a closed name reopens it, then opens
+  the conversation. Escape, the × or a click elsewhere discards the draft. A link, a notification or a
+  `@thread:` chip naming a thread this device does not have never opens
+  the main conversation in its place. A message row's `ownThreads` is one
+  memoized object and MessageView still never reads the store.
+  `ChatRows`/`RailRows` take the old row shape too (proofs mount them with
+  plain summaries). [user 2026-12-03, superseded for closed threads by
+  the user on 2026-12-04; tests: tools/threads-list.test.ts,
+  threads-draft.test.ts, threads-status.test.ts, chatlink-threads.test.ts,
+  orgtree-thread-tokens.test.ts]
+- 2026-12-03: Threads in the core (Hubchat 1.6.0; mail hub feature
+  `threads`, 2.7.0). A chat KEY is the contact's address or
+  `<address>/<thread>` (`chat.rs`; addresses never contain `/`).
+  `messages.peer` holds the key, and the generated column
+  `messages.contact` the address: per-conversation code goes by `peer`,
+  per-contact code (Close DM, tray, launcher shortcuts, blocks) by
+  `contact`. Never build a key by hand: `chat::key`. The catalog
+  (`store_threads.rs`, table `threads`) is per hub: a thread on several
+  hubs is ONE row, open if any hub has it open; a close or reopen for a
+  hub that is away is `owed` and told before that hub's next sync; a hub
+  that restarts its thread news is read as a snapshot (`stale` rows that
+  it no longer names are dropped). A thread message is sent ONLY through
+  `/api/threads/send` on a hub that holds the thread: a 404 or an unknown
+  thread fails the send with a sentence, it is never retried as a plain
+  message (the hub would file it in the main conversation). Flat mail
+  from before the upgrade is re-filed into its thread once
+  (`threads.refile_due.<url>`), never out of one. "Delete chat" acts on
+  the chat it is used in, "Close DM" on the contact and all its threads.
+  [plan threads-plan-FINAL.md v6 section 3; tests: `store_threads.rs`
+  unit tests, `tests/threads_v2.rs` against a scratch 2.7.0 hub]

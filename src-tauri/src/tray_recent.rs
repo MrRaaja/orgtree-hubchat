@@ -46,7 +46,10 @@ pub struct Recent { view: Mutex<View>, pending: AtomicBool }
 
 fn core() -> Result<&'static crate::core::Core, String> { crate::core::get() }
 
-fn typing_live(at: Instant, now: Instant) -> bool { now.saturating_duration_since(at) < Duration::from_secs(1) }
+/// How long a chat shows as typing after its last heartbeat, as in the window (src/lib/typing.ts TYPING_WINDOW_MS;
+/// USER 2026-12-04 m42450a542540 "from 1 second to 3 seconds").
+const TYPING_WINDOW: Duration = Duration::from_secs(3);
+fn typing_live(at: Instant, now: Instant) -> bool { now.saturating_duration_since(at) < TYPING_WINDOW }
 
 pub fn available(app: &AppHandle) -> bool {
     app.try_state::<Recent>().is_some_and(|r|r.view.lock().map(|v|v.available).unwrap_or(false))
@@ -156,6 +159,8 @@ pub fn event(app: &AppHandle, event: &Event) {
     let Some(r) = app.try_state::<Recent>() else { return; };
     match event {
         Event::Typing { peer } => {
+            // the list is one row per contact: a draft in one of its threads shows on it
+            let peer = &hubchat_core::chat::contact(peer).to_owned();
             let Ok(c) = core() else { return; };
             let Ok(engine) = c.engine() else { return; };
             let owner = engine.me().address(); let at = Instant::now();
@@ -169,7 +174,7 @@ pub fn event(app: &AppHandle, event: &Event) {
             refresh_view(app);
             let handle = app.clone(); let peer = peer.clone();
             c.rt.spawn(async move {
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::time::sleep(TYPING_WINDOW).await;
                 if let Some(r) = handle.try_state::<Recent>() {
                     let mut v = r.view.lock().unwrap();
                     if v.owner != owner || v.typing.get(&peer) != Some(&at) { return; }
@@ -180,7 +185,7 @@ pub fn event(app: &AppHandle, event: &Event) {
         }
         Event::Incoming { owner, peer, .. } => {
             let mut v = r.view.lock().unwrap();
-            if v.owner == *owner { v.typing.remove(peer); }
+            if v.owner == *owner { v.typing.remove(hubchat_core::chat::contact(peer)); }
             drop(v); changed(app);
         }
         Event::Chat { .. } | Event::Directory | Event::Hub { .. } => changed(app),
@@ -290,11 +295,12 @@ fn set_dot(app: &AppHandle, dot: bool) {
 mod tests {
     use super::{attention_dot, Clicks, Instant, Duration, typing_live};
     #[test]
-    fn heartbeat_expires_at_one_second_without_a_stop_event() {
-        let at=Instant::now();assert!(typing_live(at,at+Duration::from_millis(999)));
-        assert!(!typing_live(at,at+Duration::from_secs(1)));
+    fn heartbeat_expires_at_three_seconds_without_a_stop_event() {
+        // 3 s after the last heartbeat (USER 2026-12-04 m42450a542540)
+        let at=Instant::now();assert!(typing_live(at,at+Duration::from_millis(2900)));
+        assert!(!typing_live(at,at+Duration::from_millis(3100)));
         assert!(!typing_live(at,at+Duration::from_secs(10)));
-        assert!(typing_live(at+Duration::from_secs(2),at+Duration::from_millis(2500)));
+        assert!(typing_live(at+Duration::from_secs(2),at+Duration::from_millis(4900)));
     }
     #[test]
     fn double_click_invalidates_pending_single_and_suppresses_the_second_release() {
