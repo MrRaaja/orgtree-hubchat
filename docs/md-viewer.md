@@ -38,18 +38,15 @@ The renderer's rules hold here too:
 The bytes come from `api.attachmentPreview`, as a picture's do. On Hubchat Web, the content policy refuses fetches
 of blob URLs, so the page never reads its own object URLs. There is no blob URL and no network request from the page.
 
-## Needs a core change (Rust, not in this branch)
+## Core side (Rust)
 
-`hc_attachment_preview` serves only images today. Two gates refuse every other file with "no preview for this file",
-and the viewer shows that refusal as "Can't show this file here: …":
-
-- `src-tauri/src/media.rs`, `hc_attachment_preview`: `if !is_image(&a.name) || a.bytes > MAX_PREVIEW_BYTES`.
-- `crates/hubchat-web/src/files.rs` (Hubchat Web): the same check.
-
-For the viewer to work on desktop, Android and Web, both checks must also let Markdown names through, the same list
-as `isMarkdownName`. The 20 MB `MAX_PREVIEW_BYTES` limit can stay, because the page cuts the text at 1 MB. Fetching,
-caching in the previews folder and deleting with the message need no change. This change belongs to `core`. Until it
-lands, View works only in the mock and the proof.
+`hc_attachment_preview` serves pictures and Markdown files. Both gates, `src-tauri/src/media.rs` and
+`crates/hubchat-web/src/files.rs` (Hubchat Web), take a name `is_markdown` accepts (the same list as `isMarkdownName`)
+as well as a picture, under the same 20 MB `MAX_PREVIEW_BYTES` limit; every other file is still refused with "no
+preview for this file", which the viewer shows as "Can't show this file here: …". For a Markdown file the core sends
+at most 1 MiB + 1 byte (`MD_PREVIEW_MAX`): the extra byte tells the page the file was cut, and the page takes the
+whole size from the attachment. Fetching, caching in the previews folder and deleting with the message are as for a
+picture.
 
 ## Checks
 

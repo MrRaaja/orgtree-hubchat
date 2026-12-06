@@ -58,7 +58,8 @@ function MdViewer({ m, a, onClose }: { m: Message; a: Attachment; onClose: () =>
     let live = true;
     api.attachmentPreview(m.id, a.local_id).then((buf) => {
       const d = decodeMd(buf);
-      if (live) setShown({ st: "ok", ...d, html: fileMd(d.text) });
+      // the core sends at most one byte past MD_VIEW_MAX: the whole size is the attachment's
+      if (live) setShown({ st: "ok", ...d, bytes: Math.max(d.bytes, a.bytes), html: fileMd(d.text) });
     }, (e) => { if (live) setShown({ st: "bad", why: errText(e) }); });
     return () => { live = false; };
   }, [m.id, a.local_id]);

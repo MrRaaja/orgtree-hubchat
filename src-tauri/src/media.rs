@@ -17,6 +17,10 @@ use crate::core;
 /// Images bigger than this keep the file card (and its Download).
 pub const MAX_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
 const IMAGE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+/// The Markdown viewer shows the first 1 MiB (`MD_VIEW_MAX`); one byte more
+/// tells it the file was cut.
+const MD_PREVIEW_MAX: usize = 1024 * 1024 + 1;
+const MD_EXTS: [&str; 6] = [".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".md.txt"];
 /// Pasted images nobody sent are swept after this long.
 const PASTED_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
 
@@ -29,6 +33,17 @@ fn s<E: std::fmt::Display>(e: E) -> String {
 pub fn is_image(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, ext)| IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+/// A Markdown file, by the names `isMarkdownName` (src/lib/mdfile.ts) takes:
+/// shown in the Markdown viewer, through the same preview path as a picture.
+pub fn is_markdown(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    MD_EXTS.iter().any(|ext| {
+        n.strip_suffix(*ext)
+            .and_then(|stem| stem.chars().next_back())
+            .is_some_and(|c| c != '/' && c != '\\')
+    })
 }
 
 /// Our own ids, kept to safe path characters all the same.
@@ -86,7 +101,8 @@ fn sweep(c: &core::Core) {
     }
 }
 
-/// The bytes of an image attachment, for its preview in the chat.
+/// The bytes of an image attachment, for its preview in the chat, or the
+/// first MiB of a Markdown file, for the Markdown viewer.
 #[tauri::command]
 pub async fn hc_attachment_preview(message_id: String, local_id: String) -> R<tauri::ipc::Response> {
     let c = core::get()?;
@@ -98,12 +114,19 @@ pub async fn hc_attachment_preview(message_id: String, local_id: String) -> R<ta
         .iter()
         .find(|a| a.local_id == local_id)
         .ok_or("no such attachment")?;
-    if !is_image(&a.name) || a.bytes > MAX_PREVIEW_BYTES {
+    let md = is_markdown(&a.name);
+    if (!is_image(&a.name) && !md) || a.bytes > MAX_PREVIEW_BYTES {
         return Err("no preview for this file".into());
     }
+    let out = move |mut b: Vec<u8>| {
+        if md {
+            b.truncate(MD_PREVIEW_MAX);
+        }
+        tauri::ipc::Response::new(b)
+    };
     let copy = preview_path(c, &message_id, &local_id);
     if let Ok(b) = std::fs::read(&copy) {
-        return Ok(tauri::ipc::Response::new(b));
+        return Ok(out(b));
     }
     // sent from this device: the original, while it's still there
     if m.outgoing {
@@ -115,14 +138,14 @@ pub async fn hc_attachment_preview(message_id: String, local_id: String) -> R<ta
                     let _ = std::fs::write(&copy, &b);
                 }
             }
-            return Ok(tauri::ipc::Response::new(b));
+            return Ok(out(b));
         }
     }
     // downloaded already: read it from where downloads went, unless the
     // user has moved or deleted it since
     if let Some(p) = &a.local_path {
         if let Ok(b) = read_source(c, p) {
-            return Ok(tauri::ipc::Response::new(b));
+            return Ok(out(b));
         }
     }
     // otherwise from the hub, as for a received picture: this covers our own
@@ -131,7 +154,7 @@ pub async fn hc_attachment_preview(message_id: String, local_id: String) -> R<ta
     let e = c.engine()?;
     let dest = copy.clone();
     on_core(async move { e.fetch_preview(&message_id, &local_id, &dest).await.map_err(s) }).await?;
-    std::fs::read(&copy).map(tauri::ipc::Response::new).map_err(s)
+    std::fs::read(&copy).map(out).map_err(s)
 }
 
 /// The bytes of an image the composer holds (picked, dropped or pasted, not
@@ -299,6 +322,16 @@ mod tests {
         assert!(is_image("Screenshot 2026-10-09.PNG"));
         assert!(is_image("a.jpeg") && is_image("b.jpg") && is_image("c.gif") && is_image("d.webp"));
         assert!(!is_image("notes.txt") && !is_image("png") && !is_image("archive.png.zip"));
+    }
+
+    #[test]
+    fn markdown_by_name_as_the_viewer_takes_it() {
+        for n in ["README.md", "notes.MD", "a.markdown", "b.mdown", "c.mkd", "d.mkdn", "plan.md.txt", " e.Md "] {
+            assert!(is_markdown(n), "{n}");
+        }
+        for n in ["md", ".md", "dir/.md", "dir\\.md", "notes.txt", "a.md.zip", "a.mdx", "pic.png", ""] {
+            assert!(!is_markdown(n), "{n}");
+        }
     }
 
     #[test]
