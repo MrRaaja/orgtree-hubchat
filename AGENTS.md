@@ -1,5 +1,10 @@
 # Hubchat development invariants
 
+- 2026-12-06: My devices: `~/.orgtree/devices.json` (name, how `local|ssh:<alias>|hubchat`, tags) is the
+  source of truth for agents, edited with `tools/devices/hub_device.py` (`hub-device`); its `install` is a dry
+  run unless `--yes`. Hubchat's Settings › My devices is a localStorage copy (it can load the file and copy it
+  out as JSON) and never feeds agents; reading the file from Hubchat would need Rust. docs/devices.md
+  [user request 2026-12-06; tests: tools/devices/test_hub_device.py, tools/mydevices.test.ts]
 - 2026-12-06: Reactions are ordinary one-line messages `👍 to: <first line, max 120>` (1-3 emoji, `to:`
   optional), nothing new on the wire (hub 2.6.1). Only the strict form counts (`reactions::parse`, on the
   shown text, no files/card/multi-reply/forward), so ordinary text is never hidden. `meta.react.on` is found at
