@@ -304,6 +304,13 @@ export function md(src: string, oref: OrefContext = NO_OREF_CONTEXT): string {
   }
 }
 
+/** A Markdown file someone sent (docs/md-viewer.md): the message renderer and its sanitizer, callouts, highlights
+ *  and all, with the file's own line breaks: a line break inside a paragraph is a space, as in any Markdown file,
+ *  not the chat's hard break. Links stay http(s) only (a relative link is its text) and no picture is fetched. */
+export function fileMd(src: string): string {
+  return clean((marked.parse(String(src || "").replace(/\r\n?/g, "\n"), { async: false, breaks: false }) as string).trim());
+}
+
 /** Bundled guide only: preserve local section links without widening the
  * message renderer's http(s)-only policy. The private URL survives the same
  * sanitizer, then becomes a non-navigating data target handled by GuideBody. */
