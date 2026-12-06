@@ -42,8 +42,8 @@ export async function multiReplies({ b, base, out, check }) {
       await b.click('.appbar.select [aria-label=Reply]', 250);
     }
     check(p + 'append bulk Reply merges targets and dedupes overlap', (await ev(`document.querySelector('.composer .rb-who')?.innerText`)) === 'Replying to 3 messages');
-    await ev(`(() => { const e = [...document.querySelectorAll('.composer .rb-item')].find(e=>e.innerText.includes('rc3-test-summary.txt')); e.querySelector('button').click(); return true; })()`);
-    check(p + 'control file target can be removed individually', !(await ev(`document.querySelector('.composer .replybar')?.innerText.includes('rc3-test-summary.txt')`)));
+    await ev(`(() => { const e = [...document.querySelectorAll('.composer .rb-item')].find(e=>e.innerText.includes('rc3-test-summary.md')); e.querySelector('button').click(); return true; })()`);
+    check(p + 'control file target can be removed individually', !(await ev(`document.querySelector('.composer .replybar')?.innerText.includes('rc3-test-summary.md')`)));
     await b.nav(url, 1200); await open();
     check(p + 'append targets survive reload as two cards', (await ev(`document.querySelector('.composer .rb-who')?.innerText`)) === 'Replying to 2 messages');
     await b.shot(join(out, `multi-before-${platform}.png`));

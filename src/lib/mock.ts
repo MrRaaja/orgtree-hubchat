@@ -33,6 +33,39 @@ import type { Api, LogInfo, SetupLink, SetupState, Attachment, ChatSummary, Draf
 import { toast } from "./toast";
 import { cardStates } from "./questions";
 import { replyIds } from "./replies";
+import { isMarkdownName } from "./mdfile";
+
+/** What a mock Markdown attachment holds (docs/md-viewer.md). */
+const MOCK_MD = `# RC3 test summary
+
+All **412** tests passed on the release candidate; two were flaky and ==need a look== before the release.
+
+> [!WARNING] Deploys are frozen
+> Until the notarization fix lands, nothing ships.
+
+## Results
+
+| Suite | Passed | Failed | Time |
+| :--- | ---: | ---: | ---: |
+| core | 268 | 0 | 41 s |
+| ui | 131 | 0 | 18 s |
+| web | 13 | 0 | 6 s |
+
+## Follow-ups
+
+- [x] Move logs to the app log directory
+- [ ] Retry the flaky \`sync_resume\` test
+- [ ] Check [the CI run](https://github.com/example/ci/runs/418) and the [local notes](notes/rc3.md)
+
+\`\`\`diff
+- let dir = legacy_log_dir();
++ let dir = app_log_dir();
+\`\`\`
+
+![screenshot](https://example.com/shot.png)
+
+<script>alert("raw HTML stays text")</script>
+`;
 
 const params = new URLSearchParams(location.search);
 const intent = { link: "", peer: "" };
@@ -253,7 +286,7 @@ if (!onboarding) {
   add(OG, false, at(0, "09:22"), "Which channel should rc4 go to?", { id: "q-channel", kind: "question", question: { options: ["Beta", "Stable", "Hold it back"], multiple: false } });
   add(OG, false, at(0, "09:23"), "Which platforms should I test rc4 on?", { id: "q-platforms", kind: "question", question: { options: ["Windows", "Android", "macOS", "Linux"], multiple: true } });
   add(OG, false, at(0, "09:24"), "Anything else for the rc4 release notes?", { id: "q-notes", kind: "question" });
-  add(OG, false, at(0, "09:20"), "Done. Here is the change:\n```diff\n- let dir = legacy_log_dir();\n+ let dir = app_log_dir();\n```\nSummary attached.", { attachments: [att("rc3-test-summary.txt", 24 * 1024, "remote")] });
+  add(OG, false, at(0, "09:20"), "Done. Here is the change:\n```diff\n- let dir = legacy_log_dir();\n+ let dir = app_log_dir();\n```\nSummary attached.", { attachments: [att("rc3-test-summary.md", 24 * 1024, "remote")] });
   add(OG, true, at(0, "09:31"), "Thanks! Can you also check the updater manifest?", { state: "delivered", read_at: null });
 
   const CC = "hubchat-ui.alex.a3f9c1";
@@ -1037,7 +1070,10 @@ export const mockApi: Api = {
     await sleep(m.outgoing ? 60 : 400);
     if (a.state === "expired" || /broken/i.test(a.name)) throw "gone";
     const own = a.source ? pasted.get(a.source) : undefined;
-    return own ? (own.slice().buffer as ArrayBuffer) : picture(a.name, m.outgoing);
+    if (own) return own.slice().buffer as ArrayBuffer;
+    // a Markdown file (docs/md-viewer.md): a sample that uses what the viewer renders
+    if (isMarkdownName(a.name)) return new TextEncoder().encode(MOCK_MD).buffer as ArrayBuffer;
+    return picture(a.name, m.outgoing);
   },
   // no hcmedia in a browser: a video or audio attachment shows its file row only
   mediaUrl: () => null,

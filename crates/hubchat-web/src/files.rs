@@ -22,6 +22,10 @@ use crate::shell::{s, Shell, R};
 /// The apps' limit and kinds (`src-tauri/src/media.rs`).
 pub const MAX_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
 const IMAGE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+/// The Markdown viewer shows the first 1 MiB (`MD_VIEW_MAX`); one byte more
+/// tells it the file was cut.
+const MD_PREVIEW_MAX: usize = 1024 * 1024 + 1;
+const MD_EXTS: [&str; 6] = [".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".md.txt"];
 /// A chosen file is kept this long (the apps keep a pasted image as long):
 /// until then a sent file can be opened and shown from this browser's copy.
 const PICKED_KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -29,6 +33,17 @@ const NAME_MAX: usize = 120;
 
 pub fn is_image(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+/// A Markdown file, by the names `isMarkdownName` (src/lib/mdfile.ts) takes:
+/// shown in the Markdown viewer, through the same preview path as a picture.
+pub fn is_markdown(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    MD_EXTS.iter().any(|ext| {
+        n.strip_suffix(*ext)
+            .and_then(|stem| stem.chars().next_back())
+            .is_some_and(|c| c != '/' && c != '\\')
+    })
 }
 
 /// Our own ids, kept to safe path characters all the same.
@@ -100,17 +115,25 @@ impl Shell {
         rt::fs::read(source).await.map_err(s)
     }
 
-    /// `hc_attachment_preview`: an image attachment's bytes, from this
+    /// `hc_attachment_preview`: an image attachment's bytes (or a Markdown
+    /// file's first MiB), from this
     /// browser's copy or once from the hub (never into Downloads).
     async fn attachment_preview(&self, message_id: &str, local_id: &str) -> R<Vec<u8>> {
         let m = self.store().message(message_id).map_err(s)?.ok_or("no such message")?;
         let a = m.attachments.iter().find(|a| a.local_id == local_id).ok_or("no such attachment")?;
-        if !is_image(&a.name) || a.bytes > MAX_PREVIEW_BYTES {
+        let md = is_markdown(&a.name);
+        if (!is_image(&a.name) && !md) || a.bytes > MAX_PREVIEW_BYTES {
             return Err("no preview for this file".into());
         }
+        let out = move |mut b: Vec<u8>| {
+            if md {
+                b.truncate(MD_PREVIEW_MAX);
+            }
+            b
+        };
         let copy = self.preview_path(message_id, local_id);
         if let Ok(b) = rt::fs::read(&copy).await {
-            return Ok(b);
+            return Ok(out(b));
         }
         // sent from this browser: the chosen file, while it is kept; its
         // preview is kept apart, so it outlives that
@@ -122,17 +145,17 @@ impl Shell {
                             let _ = rt::fs::write(&copy, &b).await;
                         }
                     }
-                    return Ok(b);
+                    return Ok(out(b));
                 }
             }
         }
         if let Some(p) = &a.local_path {
             if let Ok(b) = rt::fs::read(p).await {
-                return Ok(b);
+                return Ok(out(b));
             }
         }
         self.engine()?.fetch_preview(message_id, local_id, &copy).await.map_err(s)?;
-        rt::fs::read(&copy).await.map_err(s)
+        rt::fs::read(&copy).await.map(out).map_err(s)
     }
 
     /// Where this browser's copy of an attachment is, and the name to hand
@@ -202,6 +225,9 @@ mod tests {
         }
         assert_eq!(clean_name(&"x".repeat(500)).len(), NAME_MAX);
         assert!(is_image("a.JPG") && is_image("b.webp") && !is_image("c.pdf") && !is_image("png"));
+        assert!(is_markdown("README.md") && is_markdown("a.MARKDOWN") && is_markdown("b.mdown") && is_markdown("c.mkd"));
+        assert!(is_markdown("d.mkdn") && is_markdown("plan.md.txt") && is_markdown(" e.Md "));
+        assert!(!is_markdown("md") && !is_markdown(".md") && !is_markdown("dir/.md") && !is_markdown("a.mdx") && !is_markdown("notes.txt"));
     }
 
     #[tokio::test]

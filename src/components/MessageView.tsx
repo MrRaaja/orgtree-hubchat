@@ -25,6 +25,8 @@ import { toast } from "../lib/toast";
 import { languageInEnglish, toggleOriginal, translatedText, untranslatedReason, useShowingOriginal } from "../lib/translation";
 import { AttImage } from "./AttImage";
 import { AttMedia } from "./AttMedia";
+import { AttMd } from "./MdViewer";
+import { viewable } from "../lib/mdfile";
 import { useMentionMarks } from "./MentionMark";
 import { pressKeys, useIsWindowsDesktop, usePlatform } from "./ui";
 import { chatKey, contactOf, isLeftover, threadOf } from "../lib/chatkey";
@@ -44,7 +46,8 @@ function metaHTML(m: Message): string {
  *  anything else as a file card. */
 export function AttCard({ a, m }: { a: Attachment; m: Message }) {
   const card = <FileCard a={a} m={m} />;
-  return playable(a) ? <AttMedia a={a} m={m} fallback={card} /> : previewable(a) ? <AttImage a={a} m={m} fallback={card} /> : card;
+  return playable(a) ? <AttMedia a={a} m={m} fallback={card} /> : previewable(a) ? <AttImage a={a} m={m} fallback={card} />
+    : viewable(a) ? <AttMd a={a} m={m} card={card} /> : card;
 }
 
 function FileCard({ a, m }: { a: Attachment; m: Message }) {

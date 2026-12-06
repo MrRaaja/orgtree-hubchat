@@ -1,0 +1,45 @@
+/* The Markdown file viewer (MdViewer.tsx, docs/md-viewer.md). Its body is a `.guide` (Help's typography,
+   callouts and rich-message colours); what a file has that the guide lacks follows the bubble's rules. */
+
+/* the card's View */
+.att-md { display: flex; flex-direction: column; gap: 3px; }
+.att-md-view { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; font-size: 12.5px; font-weight: 600; padding: 2px 4px; }
+.att-md-view .ic { width: 15px; height: 15px; }
+[data-platform="android"] .att-md-view { font-size: 14px; min-height: 36px; }
+
+/* the frame */
+.modal.mdv-modal { width: 820px; max-height: 88vh; }
+.modal.mdv-modal .modal-h .ell { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdv-copy { margin-inline-start: auto; gap: 6px; }
+.mdv-copy .ic { width: 16px; height: 16px; }
+.screen.mdv-screen { z-index: 60; }
+.mdv-screen .scr-body { overflow-y: auto; }
+.mdv-screen .appbar .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdv { overflow-wrap: anywhere; user-select: text; }
+.mdv-note { color: var(--dim); font-size: 12.5px; padding: 6px 10px; border-radius: 6px; background: var(--panel-2); }
+.mdv-note.bad { color: var(--bad); }
+
+/* what a file has that the guide doesn't */
+.mdv .md-h1 { font-size: 1.35em; }
+.mdv .md-h2 { font-size: 1.15em; }
+.mdv h1.md-h, .mdv h2.md-h { padding-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
+.mdv li ul, .mdv li ol { margin: 2px 0 2px; }
+.mdv li > p { margin: 0; }
+.mdv hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.mdv del { opacity: .7; }
+.mdv blockquote { margin: 4px 0 10px; padding: 2px 12px; border-inline-start: 3px solid var(--line); color: var(--dim); }
+.mdv li:has(> .md-task) { list-style: none; margin-inline-start: -18px; }
+.mdv .md-task { display: inline-block; width: 12px; height: 12px; margin-inline-end: 5px; vertical-align: -1px; border: 1.5px solid var(--dim); border-radius: 3px; position: relative; box-sizing: border-box; }
+.mdv .md-task.on { background: var(--accent-text); border-color: var(--accent-text); }
+.mdv .md-task.on::after { content: ""; position: absolute; left: 2.5px; top: 0; width: 3px; height: 6px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.mdv .code { margin: 6px 0 12px; border-radius: 8px; background: var(--code-bg); border: 1px solid var(--line-soft); overflow: hidden; color: var(--ink); }
+.mdv .code-h { display: flex; align-items: center; justify-content: space-between; padding: 3px 4px 3px 10px; border-bottom: 1px solid var(--line-soft); font: 11.5px var(--mono); color: var(--dim); }
+.mdv pre { margin: 0; padding: 9px 12px; overflow-x: auto; font: 12.5px/1.55 var(--mono); overflow-wrap: normal; }
+.mdv pre code { background: none; padding: 0; font-size: inherit; }
+.mdv .md-table { overflow-x: auto; margin: 6px 0 12px; max-width: 100%; }
+.mdv table { border-collapse: collapse; font-size: 13px; width: max-content; max-width: 100%; }
+.mdv th, .mdv td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; overflow-wrap: normal; }
+.mdv th.al-center, .mdv td.al-center { text-align: center; }
+.mdv th.al-right, .mdv td.al-right { text-align: right; }
+.mdv th { background: rgba(127, 127, 127, .1); font-weight: 600; }
+.mdv a.md-a, .mdv a.addr { text-decoration: underline; text-decoration-color: rgba(217, 119, 87, .45); }
