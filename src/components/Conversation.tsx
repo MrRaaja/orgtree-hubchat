@@ -30,6 +30,8 @@ import { HubHelpLink } from "./HubHelp";
 import { HubChip, routeLabel, routeVia } from "./HubPicker";
 import { MessageView } from "./MessageView";
 import { AgentMapButton } from "./AgentMap";
+import { AgentStatusLine } from "./AgentStatus";
+import { statusOf } from "../lib/agentstatus";
 import { Addr, KindChip, KindGlyph, NoteCard, PeerAvatar, PresText, pressKeys, useIsWindowsDesktop, useNow, usePlatform, useSeenTick } from "./ui";
 import { contactOf, isLeftover, shownThread, threadOf } from "../lib/chatkey";
 import { findThread, threadNames, threadStatus, THREAD_CLOSED_NOTE, THREAD_GONE_NOTE, THREAD_LEFT_NOTE } from "../lib/threads";
@@ -526,7 +528,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
   const via = (routed && hubByUrl(hubs, routed)) || viaHub(c, hubs) || ph[0];
   const viaLabel = routed ? routeLabel(route, hubs) : via ? "via " + via.name : "";
   const line = useRef<HTMLDivElement>(null);
-  const parts = useLineParts(line, peer + "|" + (routed || "") + "|" + (via?.name || ""));
+  const parts = useLineParts(line, peer + "|" + (routed || "") + "|" + (via?.name || "") + "|" + (statusOf(c)?.text ?? ""));
 
   // ------------------------------------------------------------ timeline
   const rows: React.ReactNode[] = [];
@@ -712,7 +714,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
               <PeerAvatar address={contact} c={c} hubs={hubs} size={40} dm thread={threadInfo} />
               <div className="t">
                 <span className="n"><span className="ell">{name}</span> <KindGlyph kind={kind} />{threadName ? <span className="tname" title={"Thread " + shownThread(threadName)}><Icon name="thread" /><span className="ell">{shownThread(threadName)}</span></span> : null}</span>
-                <span className="s">{p.state === "disconnected" ? <Icon name="cloud_off" /> : null}{p.short}{tstatus ? " · " + tstatus.text : ""}{viaLabel && hubs.length > 1 ? " · " + viaLabel : ""}</span>
+                <span className="s">{p.state === "disconnected" ? <Icon name="cloud_off" /> : null}{p.short}{tstatus ? " · " + tstatus.text : ""}{viaLabel && hubs.length > 1 ? " · " + viaLabel : ""}<AgentStatusLine c={c} className="s-status" /></span>
               </div>
             </div>
             {kindBase(kind) === "agent" ? <AgentMapButton peer={contact} /> : null}
@@ -753,6 +755,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
             {tstatus ? <span className={"crow-tstat " + tstatus.kind}>{tstatus.text}</span> : null}</div>
           <div className="n2" ref={line}>
             <PresText c={c} hubs={hubs} dm thread={threadInfo} />
+            <AgentStatusLine c={c} className="n2-status" />
             <span className={"sep" + gone(parts.addr)} />
             <span className={"mono ell" + gone(parts.addr)}><Addr a={contact} net /></span>
             {routed ? <><span className={"sep" + gone(parts.hub)} /><HubChip peer={peer} route={route} who={name} /></>
@@ -804,7 +807,9 @@ function useLineParts(line: React.RefObject<HTMLDivElement | null>, key: string)
     const fit = () => {
       const w = (sel: string) => el.querySelector<HTMLElement>(sel)?.offsetWidth ?? 0;
       const sep = w(".sep") + 2 * (parseFloat(getComputedStyle(el).columnGap) || 0), chip = w(".hubchip");
-      let room = el.clientWidth - w(".ptext");
+      // the agent's status (docs/status.md) comes before the address and the hub chip
+      const st = el.querySelector<HTMLElement>(".n2-status");
+      let room = el.clientWidth - w(".ptext") - (st ? st.offsetWidth + (parseFloat(getComputedStyle(el).columnGap) || 0) : 0);
       const hub = chip > 0 && room >= sep + chip; if (hub) room -= sep + chip;
       const addr = room >= sep + ADDR_MIN;
       setParts((p) => (p.addr === addr && p.hub === hub ? p : { addr, hub }));
@@ -812,7 +817,7 @@ function useLineParts(line: React.RefObject<HTMLDivElement | null>, key: string)
     fit();
     if (!window.ResizeObserver) return;
     const ro = new ResizeObserver(fit);
-    ro.observe(el); el.querySelectorAll(".ptext, .hubchip").forEach((e) => ro.observe(e));
+    ro.observe(el); el.querySelectorAll(".ptext, .hubchip, .n2-status").forEach((e) => ro.observe(e));
     return () => ro.disconnect();
   }, [line, key]);
   return parts;
