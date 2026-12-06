@@ -28,6 +28,7 @@ import { AttMedia } from "./AttMedia";
 import { useMentionMarks } from "./MentionMark";
 import { pressKeys, useIsWindowsDesktop, usePlatform } from "./ui";
 import { chatKey, contactOf, isLeftover, threadOf } from "../lib/chatkey";
+import { REACTIONS, type Reactions } from "../lib/reactions";
 
 function metaHTML(m: Message): string {
   // the clock; its hover and spoken label carry the full date and time (a message with no time keeps a plain clock)
@@ -109,6 +110,8 @@ export interface MsgHandlers {
   onOpenAddr: (address: string) => void;
   /** Desktop: open that address's Contact info (its chat, with the panel). */
   onContactInfo?: (address: string) => void;
+  /** React with an emoji, or take ours back (docs/reactions.md); absent where nothing can be reacted to. */
+  onReact?: (m: Message, emoji: string) => void;
 }
 
 interface Props extends MsgHandlers {
@@ -135,12 +138,16 @@ interface Props extends MsgHandlers {
    *  thread of that name with this chat's contact. The SAME object until either changes: the rows are memoized.
    *  Absent (a preview): no reference is the reader's own. */
   ownThreads?: { me: string; has: (thread: string) => boolean };
+  /** The reactions on it (lib/reactions.ts `gather`). */
+  reactions?: Reactions;
 }
 
-export const MessageView = memo(function MessageView({ m, first, peerName, peerKind, quoted, quotes, card, picks, notes, hover, selected, highlighted, mentionOpen = true, ownThreads, onReply, onForward, onSelect, onPick, onInfo, onDelete, onJump, onOpenAddr, onContactInfo, closed = false }: Props) {
+export const MessageView = memo(function MessageView({ m, first, peerName, peerKind, quoted, quotes, card, picks, notes, hover, selected, highlighted, mentionOpen = true, ownThreads, reactions, onReact, onReply, onForward, onSelect, onPick, onInfo, onDelete, onJump, onOpenAddr, onContactInfo, closed = false }: Props) {
   const platform = usePlatform();
   const [open, setOpen] = useState(false);
   const [allQuotes, setAllQuotes] = useState(false);
+  // desktop: the reaction picker beside the bubble
+  const [picking, setPicking] = useState(false);
   // its translation for us (Mail hub 2.4.0): shown in place of the text, the original a click away
   const original = useShowingOriginal(m.id);
   const translated = translatedText(m);
@@ -402,13 +409,34 @@ export const MessageView = memo(function MessageView({ m, first, peerName, peerK
         {/* beside the bubble, in the empty space, never over its text (user 23:38Z) */}
         {hover ? (
           <div className="msg-actions">
+            {onReact ? <button className="icon-btn" title="React" aria-expanded={picking} onClick={() => setPicking(!picking)}><Icon name="add_reaction" /></button> : null}
             <button className="icon-btn" title="Reply" onClick={() => onReply(m)}><Icon name="reply" /></button>
             {forward ? <button className="icon-btn" title="Forward" onClick={forward}><Icon name="forward" /></button> : null}
             <button className="icon-btn" title="Copy text" onClick={() => copyText(text, "Copied")}><Icon name="copy" /></button>
             <button className="icon-btn" title="Message info" onClick={() => onInfo(m)}><Icon name="info" /></button>
           </div>
         ) : null}
+        {picking && onReact ? (
+          <div className="react-picker" role="toolbar" aria-label="React" onMouseLeave={() => setPicking(false)}
+            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setPicking(false); } }}>
+            {REACTIONS.map((e) => (
+              <button key={e} className={"react-pick" + (reactions?.mineNow === e ? " on" : "")} aria-label={"React " + e} title={reactions?.mineNow === e ? "Take back" : undefined}
+                onClick={() => { setPicking(false); onReact(m, e); }}>{e}</button>
+            ))}
+          </div>
+        ) : null}
       </div>
+      {reactions?.badges.length ? (
+        <div className="reacts">
+          {reactions.badges.map((b) => (
+            <button key={b.emoji} type="button" className={"react-badge" + (b.mine ? " mine" : "")} disabled={!onReact}
+              title={(b.mine ? (b.count > 1 ? "You and " + peerName : "You") : peerName) + " reacted " + b.emoji + (b.mine ? " · tap to take yours back" : "")}
+              onClick={(e) => { e.stopPropagation(); onReact?.(m, b.emoji); }}>
+              <span className="re">{b.emoji}</span>{b.count > 1 ? <span className="rn">{b.count}</span> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {failed ? (
         <div className="failed-line">
           <Icon name="error" />

@@ -34,6 +34,7 @@ pub mod tls;
 // Hubchat Web's files: compiled everywhere so its tests run natively; used by rt::fs in a browser
 pub mod webfs;
 pub mod questions;
+pub mod reactions;
 pub mod forward;
 pub mod text;
 

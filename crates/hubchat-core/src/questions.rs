@@ -51,11 +51,15 @@ pub struct Meta {
     /// hash only this device's address book can read, and when.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forward: Option<crate::forward::ForwardMeta>,
+    /// A reaction (reactions.rs, docs/reactions.md): read from the body's
+    /// strict one-line form, never from what the sender put in `meta`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub react: Option<crate::reactions::React>,
 }
 
 impl Meta {
     pub fn is_empty(&self) -> bool {
-        self.replies.is_empty() && self.question.is_none() && self.answers.is_empty() && self.fallback.is_none() && self.forward.is_none()
+        self.replies.is_empty() && self.question.is_none() && self.answers.is_empty() && self.fallback.is_none() && self.forward.is_none() && self.react.is_none()
     }
 
     /// The column's value: None when there is nothing to keep.
@@ -239,8 +243,12 @@ pub fn shown(body: &str, reply_to: Option<&str>, meta: &Meta) -> String {
 /// body's preview of a card or a reply, to be checked again once the whole
 /// body is here.
 pub fn incoming(body: &str, kind: Option<&str>, reply_to: Option<&str>, meta: Option<&Value>) -> (String, Meta) {
+    // a reaction is read from the text it shows: a reply's one quote line (an older Hubchat's reply with
+    // just an emoji) is not part of it
     let Some(v) = meta.filter(|v| v.is_object()) else {
-        return (shown(body, reply_to, &Meta::default()), Meta::default());
+        let text = shown(body, reply_to, &Meta::default());
+        let react = crate::reactions::parse(&text, kind);
+        return (text, Meta { react, ..Meta::default() });
     };
     let replies = v.get("replies").map(|r| check_replies(r, reply_to)).unwrap_or_default();
     let set: Vec<String> = if replies.is_empty() { reply_to.map(str::to_owned).into_iter().collect() } else { replies.clone() };
@@ -250,10 +258,25 @@ pub fn incoming(body: &str, kind: Option<&str>, reply_to: Option<&str>, meta: Op
         replies,
         fallback: None,
         forward: v.get("forward").and_then(crate::forward::check),
+        react: None,
     };
     let later = |e: usize| e > body.len() && (m.question.is_some() || reply_to.is_some());
     m.fallback = v.get("fallback").and_then(check_fallback).filter(|&r| later(r.1) || fallback_ok(body, r, reply_to, &m));
-    (shown(body, reply_to, &m), m)
+    let text = shown(body, reply_to, &m);
+    // a message that is anything more than its one line is no reaction
+    if m.question.is_none() && m.replies.is_empty() && m.answers.is_empty() && m.forward.is_none() {
+        m.react = crate::reactions::parse(&text, kind);
+    }
+    (text, m)
+}
+
+/// `incoming` for a whole envelope: a message with files is no reaction.
+pub fn received(env: &crate::hub::Envelope) -> (String, Meta) {
+    let (text, mut m) = incoming(&env.body, env.kind.as_deref(), env.reply_to.as_deref(), env.meta.as_ref());
+    if !env.attachments.is_empty() {
+        m.react = None;
+    }
+    (text, m)
 }
 
 /// One message a reply answers, as its sender holds it.

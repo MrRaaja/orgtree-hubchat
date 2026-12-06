@@ -589,3 +589,17 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .usage.compact .usage-h { margin-bottom: 3px; font-size: 12px; }
 .usage.compact .usage-bar { height: 5px; }
 .usage.compact .usage-r { margin-top: 2px; font-size: 11px; }
+
+/* Reactions (docs/reactions.md): the badges under a message, the desktop picker beside it, the Android strip */
+.react-picker { position: absolute; bottom: calc(100% + 2px); z-index: 4; display: flex; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow); }
+.msg.in .react-picker { left: 40px; }
+.msg.out .react-picker { right: 40px; }
+.react-pick { font-size: 20px; line-height: 1; width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; cursor: pointer; display: grid; place-items: center; }
+.react-pick:hover, .react-pick:focus-visible, .react-pick.on { background: var(--accent-soft); }
+.reacts { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 2px; }
+.react-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; min-height: 24px; border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--panel); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+.react-badge .re { font-size: 15px; line-height: 1; }
+.react-badge .rn { color: var(--dim); }
+.react-badge.mine { border-color: var(--accent); background: var(--accent-soft); }
+.react-badge:disabled { cursor: default; }
+.react-strip { display: flex; justify-content: space-around; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }

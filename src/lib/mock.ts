@@ -913,6 +913,19 @@ export const mockApi: Api = {
     });
     void pipeline(sent);
   },
+  // as the core does it (engine_reactions.rs): one line from the stored message, reply_to set, placed on it
+  react: async (id, peer, target, emoji) => {
+    const m = find(target);
+    if (!m) throw "This message is no longer here.";
+    if (m.peer !== peer) throw "A reaction can only be on a message in this chat.";
+    if (m.react) throw "A reaction can't be reacted to.";
+    const first = (m.body.split("\n").map((l) => l.trim()).find((l) => l) ?? "").slice(0, 120).trim();
+    const sent = add(peer, true, now(), first ? emoji + " to: " + first : emoji, {
+      id, reply_to: target, state: "queued", hub: null, sent_at: null, received_at: null, fetched_at: null, delivered_at: null, read_at: null,
+      react: { emoji, ...(first ? { to: first } : {}), on: target },
+    });
+    void pipeline(sent);
+  },
   retry: async (id) => {
     const m = find(id); if (!m) throw "no such message";
     m.attachments.forEach((a) => { if (a.state !== "uploaded") a.state = "pending"; });

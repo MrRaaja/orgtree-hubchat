@@ -1093,12 +1093,15 @@ impl Engine {
                 if self.store.insert_incoming(url, m, &t)? {
                     self.note_setup_reply(&m.from, &m.id, &m.body);
                     // markdown syntax is for the chat; a notification gets plain words
-                    let (text, qa) = crate::questions::incoming(&m.body, m.kind.as_deref(), m.reply_to.as_deref(), m.meta.as_ref());
-                    let preview = match qa.forward {
-                        Some(_) => crate::forward::notice(&crate::text::plain_preview(&text, 140)),
-                        None => crate::text::plain_preview(&m.body, 140),
-                    };
-                    self.host.event(self.incoming_event(m.from.clone(), m.id.clone(), String::new(), preview, false));
+                    let (text, qa) = crate::questions::received(m);
+                    // a reaction is a badge on its message: no notification
+                    if qa.react.is_none() {
+                        let preview = match qa.forward {
+                            Some(_) => crate::forward::notice(&crate::text::plain_preview(&text, 140)),
+                            None => crate::text::plain_preview(&m.body, 140),
+                        };
+                        self.host.event(self.incoming_event(m.from.clone(), m.id.clone(), String::new(), preview, false));
+                    }
                 }
                 self.host.event(Event::Chat {
                     peer: m.from.clone(),
@@ -2085,7 +2088,16 @@ impl Engine {
         if !crate::questions::fits(&reply) {
             return Err(Error::Invalid("This message answers too much at once. Send it as two messages.".into()));
         }
-        let meta = crate::questions::Meta { replies: reply.replies, answers: reply.answers, ..Default::default() }.stored();
+        // a message that is a reaction's one line (docs/reactions.md) is one here too, as the other side and our
+        // other devices read it: on its reply_to, else on what its preview names
+        let react = match crate::reactions::parse(&msg.body, msg.kind.as_deref()) {
+            Some(mut r) if reply.replies.is_empty() && reply.answers.is_empty() && msg.attachments.is_empty() => {
+                r.on = self.store.reaction_on(&msg.peer, &r, msg.reply_to.as_deref(), &self.stamp())?;
+                Some(r)
+            }
+            _ => None,
+        };
+        let meta = crate::questions::Meta { replies: reply.replies, answers: reply.answers, react, ..Default::default() }.stored();
         self.admit_for(msg, meta, &[], admitted).await
     }
 
@@ -2616,6 +2628,11 @@ impl Engine {
         // a forward: its plain first line, then the text; it answers nothing
         if let Some(f) = &m.qa.forward {
             return Ok(crate::forward::wire(&m.body, f, meta_field));
+        }
+        // a reaction is its one line as it is, no quote and no meta (reactions.rs): older clients read it so,
+        // and `reply_to` alone names the message
+        if m.qa.react.is_some() {
+            return Ok((m.body.clone(), None));
         }
         let ids: Vec<String> = if m.qa.replies.len() > 1 { m.qa.replies.clone() } else { m.reply_to.iter().cloned().collect() };
         let held = ids.iter().map(|id| self.store.message(id)).collect::<Result<Vec<_>>>()?;
@@ -3291,6 +3308,9 @@ mod engine_media;
 
 #[path = "engine_forward.rs"]
 mod engine_forward;
+
+#[path = "engine_reactions.rs"]
+mod engine_reactions;
 
 #[cfg(test)]
 #[path = "engine_forward_tests.rs"]

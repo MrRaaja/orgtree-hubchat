@@ -836,6 +836,14 @@ pub async fn hc_forward(id: String, peer: String, source: String, of: Option<Str
     c.rt.spawn(async move { let _admission=_admission; e.forward_of(&id, &peer, &source, of.as_deref()).await.map_err(s) }).await.map_err(s)?
 }
 
+/// React with `emoji` to message `target` of chat `peer`, as the new message `id`
+/// (docs/reactions.md): the core writes the line from its own row.
+#[tauri::command]
+pub async fn hc_react(id: String, peer: String, target: String, emoji: String, of: Option<String>) -> R<()> {
+    let e = engine()?;
+    on_core(async move { e.react(&id, &peer, &target, &emoji, of.as_deref()).await.map_err(s) }).await
+}
+
 #[tauri::command]
 pub fn hc_retry(id: String) -> R<()> {
     let _admission=core::get()?.file_admission(true);

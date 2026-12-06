@@ -10,6 +10,7 @@ import type { IconName } from "./icons";
 import { translatedText } from "./translation";
 import { lastSeenWords, withSeen } from "./lastseen";
 import { forwardPreview } from "./forward";
+import { reactionPreview } from "./reactions";
 
 export type Kind = "org" | "chat" | "person";
 export const kindOf = (c: Contact | undefined): Kind => (c?.kind === "org" || c?.kind === "chat" ? c.kind : "person");
@@ -146,6 +147,9 @@ export const msgTime = (m: Message) => (m.outgoing ? ms(m.created_at) : ms(m.rec
 /** One-line preview, attachment names included. */
 export function preview(m: Message | undefined | null): string {
   if (!m) return "";
+  // a reaction reads as one (docs/reactions.md): "Reacted 👍 to “…”"
+  const r = reactionPreview(m);
+  if (r) return r;
   // the reader's own translation when there is one (design: reply quotes show it)
   const t = plain(translatedText(m) ?? m.body);
   // an image goes by "Photo" (design)
