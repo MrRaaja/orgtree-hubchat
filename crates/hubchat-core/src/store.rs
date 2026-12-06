@@ -1060,13 +1060,17 @@ impl Store {
     /// Store an incoming message. Returns false for a duplicate (the hub is
     /// at-least-once: a lost ack redelivers).
     pub fn insert_incoming(&self, hub: &str, env: &Envelope, now: &str) -> Result<bool> {
-        let (body, qa) = crate::questions::incoming(&env.body, env.kind.as_deref(), env.reply_to.as_deref(), env.meta.as_ref());
+        let (body, mut qa) = crate::questions::received(env);
         self.with(|c| {
             let tx = c.transaction()?;
+            // a reaction: on the message it names, and read already (no unread, tray or taskbar change)
+            if let Some(r) = qa.react.as_mut() {
+                r.on = react_target(&tx, &env.from, r, env.reply_to.as_deref(), false, now, &env.id)?;
+            }
             let n = tx.execute(
-                "INSERT OR IGNORE INTO messages(id, peer, outgoing, hub, body, kind, reply_to, sent_at, received_at, created_at, state, meta)
-                 VALUES(?,?,0,?,?,?,?,?,?,?,'received',?)",
-                params![env.id, env.from, hub, body, env.kind, env.reply_to, env.sent_at, env.received_at, now, qa.stored()],
+                "INSERT OR IGNORE INTO messages(id, peer, outgoing, hub, body, kind, reply_to, sent_at, received_at, created_at, state, meta, seen)
+                 VALUES(?,?,0,?,?,?,?,?,?,?,'received',?,?)",
+                params![env.id, env.from, hub, body, env.kind, env.reply_to, env.sent_at, env.received_at, now, qa.stored(), qa.react.is_some()],
             )?;
             if n > 0 {
                 close_dm::reopen(&tx, &env.from)?;
@@ -1078,6 +1082,16 @@ impl Store {
             held_by(&tx, &env.id, hub)?;
             tx.commit()?;
             Ok(n > 0)
+        })
+    }
+
+    /// The message a reaction we write now (`at`) in chat `peer` is on (reactions::resolve).
+    pub fn reaction_on(&self, peer: &str, r: &crate::reactions::React, reply_to: Option<&str>, at: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            let tx = c.transaction()?;
+            let on = react_target(&tx, peer, r, reply_to, true, at, "")?;
+            tx.commit()?;
+            Ok(on)
         })
     }
 
@@ -1348,7 +1362,7 @@ impl Store {
         let key = m.chat_key(me);
         let peer = key.as_str();
         let contact = crate::chat::contact(peer);
-        let (body, qa) = crate::questions::incoming(&env.body, env.kind.as_deref(), env.reply_to.as_deref(), env.meta.as_ref());
+        let (body, mut qa) = crate::questions::received(env);
         // its translation for us, as shown beside it; none told: the last one kept
         let translation = m
             .translation
@@ -1388,6 +1402,10 @@ impl Store {
             }
             match existing {
                 None => {
+                    // a reaction: on the message it names, and read already (no unread, tray or taskbar change)
+                    if let Some(r) = qa.react.as_mut() {
+                        r.on = react_target(&tx, peer, r, env.reply_to.as_deref(), outgoing, &at, &env.id)?;
+                    }
                     tx.execute(
                         "INSERT INTO messages(id, peer, outgoing, hub, body, kind, reply_to, sent_at, received_at,
                            created_at, state, fetched_at, delivered_at, read_at, seen, meta)
@@ -1408,7 +1426,7 @@ impl Store {
                             m.fetched_at,
                             m.delivered_at,
                             m.read_at,
-                            !outgoing && m.read_by_reader(),
+                            !outgoing && (m.read_by_reader() || qa.react.is_some()),
                             qa.stored(),
                         ],
                     )?;
@@ -1476,7 +1494,8 @@ impl Store {
                 )?;
             }
             tx.commit()?;
-            Ok(fresh && !outgoing && !m.read_by_reader())
+            // a reaction is never new mail to tell about
+            Ok(fresh && !outgoing && !m.read_by_reader() && qa.react.is_none())
         })
     }
 
@@ -2302,6 +2321,29 @@ fn held_by(tx: &rusqlite::Transaction, id: &str, hub: &str) -> rusqlite::Result<
         "INSERT OR IGNORE INTO message_hubs(id, hub) VALUES(?,?)",
         [id, hub],
     )
+}
+
+/// The message a reaction arriving in chat `peer` is on (reactions::resolve), from
+/// the chat's newest messages as stored now (`at`: the reaction's own time).
+fn react_target(tx: &rusqlite::Transaction, peer: &str, r: &crate::reactions::React, reply_to: Option<&str>, outgoing: bool, at: &str, id: &str) -> rusqlite::Result<Option<String>> {
+    if reply_to.is_some() {
+        return Ok(crate::reactions::resolve(r, reply_to, outgoing, at, &[]));
+    }
+    let mut st = tx.prepare(
+        "SELECT id, outgoing, body, created_at, meta FROM messages WHERE peer=? AND id<>? ORDER BY created_at DESC LIMIT ?",
+    )?;
+    let rows = st.query_map(params![peer, id, crate::reactions::SCAN as i64], |row| {
+        let meta: Option<String> = row.get(4)?;
+        Ok(crate::reactions::Candidate {
+            id: row.get(0)?,
+            outgoing: row.get(1)?,
+            body: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            created_at: row.get(3)?,
+            reaction: crate::questions::Meta::load(meta.as_deref()).react.is_some(),
+        })
+    })?;
+    let chat = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(crate::reactions::resolve(r, None, outgoing, at, &chat))
 }
 
 /// Every message a multi-reply answers, so `card_answers` finds a card's

@@ -788,6 +788,17 @@ impl Shell {
                 out(self.engine()?.transfer_history(arg::<Option<String>>(args, "after")?.as_deref().unwrap_or("")).map_err(s)?)
             }
             "hc_mark_read" => unit(self.engine()?.mark_read(&arg::<String>(args, "peer")?).await),
+            "hc_react" => unit(
+                self.engine()?
+                    .react(
+                        &arg::<String>(args, "id")?,
+                        &arg::<String>(args, "peer")?,
+                        &arg::<String>(args, "target")?,
+                        &arg::<String>(args, "emoji")?,
+                        arg::<Option<String>>(args, "of")?.as_deref(),
+                    )
+                    .await,
+            ),
             "hc_send_route" => out(self.engine()?.send_route(&arg::<String>(args, "peer")?).map_err(s)?),
             "hc_set_send_hub" => unit(self.engine()?.set_send_hub(&arg::<String>(args, "peer")?, arg::<Option<String>>(args, "hub")?.as_deref())),
             "hc_delete_message" => unit(self.engine()?.delete_message(&arg::<String>(args, "id")?).await),

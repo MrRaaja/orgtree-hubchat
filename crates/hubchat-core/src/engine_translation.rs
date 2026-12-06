@@ -221,6 +221,11 @@ impl Engine {
     /// while its translation is on its way, until 4 s after the hub received
     /// it.
     pub(super) fn notice_incoming(&self, url: &str, m: &SyncedMessage, quiet: bool) {
+        let (text, qa) = crate::questions::received(&m.env);
+        // a reaction is a badge on its message: no notification (the chat still changes)
+        if qa.react.is_some() {
+            return;
+        }
         if m.translation.as_ref().is_some_and(|t| t.status == "pending") {
             let now = unix_ms() as i64;
             let came = hub_ms(&m.env.received_at).map(|t| t - self.offset(url)).unwrap_or(now);
@@ -238,7 +243,6 @@ impl Engine {
                 return;
             }
         }
-        let (text, qa) = crate::questions::incoming(&m.env.body, m.env.kind.as_deref(), m.env.reply_to.as_deref(), m.env.meta.as_ref());
         let preview = match &qa.forward {
             // a forward says so first, then its text without the plain first line
             Some(f) => {
@@ -275,6 +279,9 @@ impl Engine {
                 }
                 Err(_) => continue,
             };
+            if msg.qa.react.is_some() {
+                continue;
+            }
             let waiting = msg.translation.as_ref().is_some_and(|t| t.status == "pending");
             if waiting && h.until_ms > now_ms {
                 keep.push(h);

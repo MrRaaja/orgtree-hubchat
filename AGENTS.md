@@ -1,5 +1,13 @@
 # Hubchat development invariants
 
+- 2026-12-06: Reactions are ordinary one-line messages `👍 to: <first line, max 120>` (1-3 emoji, `to:`
+  optional), nothing new on the wire (hub 2.6.1). Only the strict form counts (`reactions::parse`, on the
+  shown text, no files/card/multi-reply/forward), so ordinary text is never hidden. `meta.react.on` is found at
+  insert (`store.rs` `react_target`: reply_to, else the preview against the other side, then older), stored
+  seen (no unread/tray/taskbar) and never notified; the UI shows badges (`lib/reactions.ts` `gather`), each
+  side's latest wins; taking ours back is Delete for me (the other side is not told). Hubchat's own reaction
+  goes with reply_to and no quote or meta (`wire_body`). docs/reactions.md [design review 2026-12-06; tests:
+  reactions.rs, engine_reactions.rs, tools/reactions.test.ts, tools/react/test_hub_react.py]
 - 2026-12-04: Claude usage limits (5-hour, weekly, per-model weekly e.g. Fable) travel as the
   about line of the hub identity `claude-usage`, set by `tools/claude-usage/claude_usage.py` (Claude
   Code statusLine; source the usage endpoint with Claude Code's token, read only, never refreshed or

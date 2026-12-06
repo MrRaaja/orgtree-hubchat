@@ -14,6 +14,7 @@ import {
   isAgentKind, isCustomKindRaw, isOrgKind, kindBaseOf, kindCategoryOf, kindInfo, kindOfRaw, parseKind,
   type Kind, type KindBase, type KindCategory, type KindInfo, type ParsedKind,
 } from "./kinds";
+import { reactionPreview } from "./reactions";
 
 export { kindInfo, parseKind, type Kind, type KindBase, type KindCategory, type KindInfo, type ParsedKind };
 export const kindOf = (c: Contact | undefined): Kind => kindOfRaw(c?.kind);
@@ -156,6 +157,9 @@ export const msgTime = (m: Message) => (m.outgoing ? ms(m.created_at) : ms(m.rec
 /** One-line preview, attachment names included. */
 export function preview(m: Message | undefined | null): string {
   if (!m) return "";
+  // a reaction reads as one (docs/reactions.md): "Reacted 👍 to “…”"
+  const r = reactionPreview(m);
+  if (r) return r;
   // the reader's own translation when there is one (design: reply quotes show it)
   const t = plain(translatedText(m) ?? m.body);
   // an image goes by "Photo" (design)

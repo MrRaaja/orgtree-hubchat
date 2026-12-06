@@ -246,6 +246,18 @@ export interface Message {
   /** A forwarded message's mark (docs/question-cards.md): when the original was written and, only when this
    *  device's address book holds them, who wrote it. Absent on a message that is no forward. */
   forward?: ForwardMark | null;
+  /** A reaction (docs/reactions.md): the one-line message `👍 to: <first line>`, read by the core. `on`: the
+   *  message it is on, when found; absent, it shows as an ordinary message. */
+  react?: Reaction | null;
+}
+
+/** What a reaction message says. */
+export interface Reaction {
+  emoji: string;
+  /** The first line of the message it names (absent: the last one the reactor received). */
+  to?: string;
+  /** The id of the message it is on. */
+  on?: string;
 }
 
 /** What a forward says about its original, as its sender states it (the hub does not check it). */
@@ -676,6 +688,9 @@ export const makeApi = ({ invoke, listen, mediaUrl }: Transport) => ({
    *  copy (text, files, who wrote it): nothing but the three names comes from here. */
   /** `of`: for a thread, the `Thread.of` it had when it was picked in the Forward window. */
   forward: (id: string, peer: string, source: string, of?: string) => invoke<void>("hc_forward", { id, peer, source, of: of ?? null }),
+  /** React with `emoji` to message `target` of chat `peer`, as the new message `id` (docs/reactions.md): the core
+   *  writes the line `<emoji> to: <its first line>` and sets reply_to. `of`: the thread's `Thread.of`. */
+  react: (id: string, peer: string, target: string, emoji: string, of?: string) => invoke<void>("hc_react", { id, peer, target, emoji, of: of ?? null }),
   draftAnswers: (peer: string) => invoke<DraftAnswers | null>("hc_draft_answers", { peer }),
   setDraftAnswers: (peer: string, answers: DraftAnswers, of?: string) => invoke<void>("hc_set_draft_answers", { peer, answers, of: of ?? null }),
   /** Which of `ids` are question cards in this chat, each with the first

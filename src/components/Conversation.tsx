@@ -3,7 +3,8 @@ import { FileBackgroundBanner } from "./Banners";
 // dividers, grouped bubbles) and the composer. On desktop, files dropped on
 // it are attached.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, type Message, type SetupState } from "../api";
+import { api, newId as newMessageId, type Message, type SetupState } from "../api";
+import { gather, isReaction, REACTIONS, tapPlan } from "../lib/reactions";
 import { shownText } from "../lib/translation";
 import { Icon } from "../lib/icons";
 import { useFileDrop } from "../lib/drop";
@@ -102,7 +103,10 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
   const refreshId = refreshKey("timeline", snap.state?.me?.address ?? "", peer);
   const refreshed = useRestoredRefreshState<{count:number;top:number;pinned:boolean}>(refreshId);
   const restoreScroll = useRef(refreshed);
-  const { msgs, loaded, reload, refresh, more, loadingOlder, loadOlder, unreachable, retryOlder, trim } = useMessages(peer, refreshed?.count || undefined);
+  const { msgs: loadedMsgs, loaded, reload, refresh, more, loadingOlder, loadOlder, unreachable, retryOlder, trim } = useMessages(peer, refreshed?.count || undefined);
+  // reactions (docs/reactions.md) are badges on the messages they are on, not rows: `msgs` are the rows
+  const gathered = useMemo(() => gather(loadedMsgs), [loadedMsgs]);
+  const msgs = gathered.shown;
   // what the next message answers: the messages it replies to and the
   // options picked on question cards, kept per chat across restarts
   const pending = useDraftAnswers(peer);
@@ -122,7 +126,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
   // event is the user's, however small (docket hubchat-mobile-chat-sticks-to-the-bottom-too-har)
   const touching = useRef(false);
   const gestureUntil = useRef(0);
-  useRefreshState(refreshId, () => ({count:msgs.length,top:tl.current?.scrollTop ?? 0,pinned:pinned.current}));
+  useRefreshState(refreshId, () => ({count:loadedMsgs.length,top:tl.current?.scrollTop ?? 0,pinned:pinned.current}));
   const [far, setFar] = useState(false);
   const newMark = useRef<{ peer: string; id: string | null } | null>(null);
   const [, setNewMarkCleared] = useState(0);
@@ -296,11 +300,11 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
   // doesn't stay mounted and slow everything after (user 2026-11-23). Not while
   // a selection, a highlighted message or a jump needs older rows.
   const trimNow = () => {
-    if (pinned.current && msgs.length > TRIM_AT && !sel.length && !hl && !jumpTo.current && !loadingOlder && !olderBusy.current) trim(TRIM_KEEP);
+    if (pinned.current && loadedMsgs.length > TRIM_AT && !sel.length && !hl && !jumpTo.current && !loadingOlder && !olderBusy.current) trim(TRIM_KEEP);
   };
   const trimRef = useRef(trimNow);
   trimRef.current = trimNow;
-  useEffect(() => { trimRef.current(); }, [msgs.length, sel.length, hl, loadingOlder]);
+  useEffect(() => { trimRef.current(); }, [loadedMsgs.length, sel.length, hl, loadingOlder]);
   const onScroll = () => {
     const el = tl.current; if (!el) return;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -378,6 +382,20 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
   const del = useCallback((m: Message) => {
     api.deleteMessage(m.id).then(() => { reload(); void refreshChats(); setSel([]); }, (e) => toast(errText(e)));
   }, [reload]);
+  // a tap on an emoji: react with it, or take ours back when it is that one already (this device and our hubs only:
+  // nothing goes to the other side). One callback for the chat's life: the rows are memoized.
+  const reactions = useRef(gathered.on);
+  reactions.current = gathered.on;
+  const reactOf = useRef(threadInfo?.of);
+  reactOf.current = threadInfo?.of;
+  const react = useCallback((m: Message, emoji: string) => {
+    const plan = tapPlan(reactions.current.get(m.id), emoji);
+    if ("remove" in plan) {
+      Promise.all(plan.remove.map((id) => api.deleteMessage(id))).then(() => { reload(); void refreshChats(); }, (e) => toast(errText(e)));
+      return;
+    }
+    api.react(newMessageId(), peer, m.id, plan.send, reactOf.current).then(() => { refresh(); void refreshChats(); }, (e) => toast(errText(e)));
+  }, [peer, reload, refresh]);
   // Reply adds one message; selection Reply merges every selected message
   // into this draft (user/coordinator 2026-10-14 multi-reply ruling).
   // (the box takes the focus only then: replies saved from before don't open the keyboard)
@@ -551,14 +569,14 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
       }
       const first = !prev || prev.outgoing !== m.outgoing || t - msgTime(prev) > GROUP_GAP || (!m.outgoing && m.kind === "question");
       out.push(
-        <MessageView key={m.id} m={m} first={first} peerName={name} peerKind={kind} ownThreads={ownThreads} quoted={quotedOf(m.reply_to)} quotes={quoteLists.get(m.id)} card={cards.get(m.id)} picks={pending.picks[m.id]} notes={notes.get(m.id)} hover={platform === "desktop"} selected={sel.includes(m.id)} highlighted={hl === m.id}
+        <MessageView key={m.id} m={m} first={first} peerName={name} peerKind={kind} ownThreads={ownThreads} quoted={quotedOf(m.reply_to)} quotes={quoteLists.get(m.id)} reactions={gathered.on.get(m.id)} onReact={closed || isLocalId(m.id) ? undefined : react} card={cards.get(m.id)} picks={pending.picks[m.id]} notes={notes.get(m.id)} hover={platform === "desktop"} selected={sel.includes(m.id)} highlighted={hl === m.id}
           onReply={reply} onForward={canForwardHere ? forwardOne : undefined} onSelect={toggleSel} onPick={closed ? undefined : onPick} closed={closed} onInfo={info} onDelete={del} onJump={jump} onOpenAddr={onOpenAddr} onContactInfo={onContactInfo} />,
       );
       prev = m;
       if (setup?.reply_id === m.id) out.push(setupNote(setup, platform, isWin));
     }
     return out;
-  }, [msgs, newId, name, kind, byId, extra, quoteLists, cards, pending.picks, notes, platform, sel, hl, reply, canForwardHere, forwardOne, toggleSel, onPick, info, del, jump, onOpenAddr, onContactInfo, setup, isWin, closed, ownThreads]);
+  }, [msgs, gathered, react, newId, name, kind, byId, extra, quoteLists, cards, pending.picks, notes, platform, sel, hl, reply, canForwardHere, forwardOne, toggleSel, onPick, info, del, jump, onOpenAddr, onContactInfo, setup, isWin, closed, ownThreads]);
   rows.push(...msgRows);
   if (setup && (!setup.outcome || !msgs.some((m) => m.id === setup.reply_id))) rows.push(setupNote(setup, platform, isWin));
   const p = dmPresence(c, hubs, threadInfo);
@@ -701,6 +719,14 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
             <button className="icon-btn" onClick={onMenu} aria-label="More"><Icon name="more_vert" /></button>
           </div>
         )}
+        {/* a long-press selects; with one message selected, its reactions (docs/reactions.md) */}
+        {selMsg && !closed && !isLocalId(selMsg.id) && !isReaction(selMsg) ? (
+          <div className="react-strip" role="toolbar" aria-label="React">
+            {REACTIONS.map((e) => (
+              <button key={e} className={"react-pick" + (gathered.on.get(selMsg.id)?.mineNow === e ? " on" : "")} aria-label={"React " + e} onClick={() => { react(selMsg, e); setSel([]); }}>{e}</button>
+            ))}
+          </div>
+        ) : null}
         {down ? (
           <div className={"strip warn" + (down.state === "refused" ? " bad" : "")}>
             <Icon name="warning" /><span><b>{down.state === "disabled" ? down.name + " is disabled on this device" : down.state === "connecting" ? "Connecting to " + down.name + "…" : "Can't reach hub " + down.name}</b>{down.state === "disconnected" ? " · " + hubStatusText(down, now).replace("Can't reach this hub · ", "") : down.state === "refused" ? " · " + (down.error || "refused") : ""}</span>
