@@ -121,6 +121,11 @@ input:focus-visible, textarea:focus-visible { outline: none; }
 .av.k-org { background: var(--k-org-bg); color: var(--k-org); }
 .av.k-chat { background: var(--k-chat-bg); color: var(--k-chat); }
 .av .ic { width: 55%; height: 55%; }
+/* thread pictures (docs/thread-pictures.md): the picture fills the thread mark; in a header it sits before the name */
+.tpic { overflow: hidden; padding: 0; }
+.tpic img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.tname-pic { display: inline-flex; flex: none; width: 18px; height: 18px; border-radius: 5px; margin-right: 2px; }
+.av-gen { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .av.s24 { width: 24px; height: 24px; font-size: 10px; }
 .av.s32 { width: 32px; height: 32px; font-size: 12.5px; }
 .av.s36 { width: 36px; height: 36px; font-size: 13.5px; }

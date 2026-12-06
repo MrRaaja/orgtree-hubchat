@@ -14,6 +14,7 @@ import { REFETCH_LABEL, refetchChat } from "./refetch";
 import { getSnap, refreshThreads, subscribeSnap } from "./store";
 import { draftReduce, FOLD_KEY, newThreadOff, readFolded, setFolded, submitDraft, writeFolded, type DraftEvent, type DraftResult, type ThreadDraft } from "./threads";
 import { toast } from "./toast";
+import { threadPicEntries } from "./threadpicui";
 
 const subscriber = (subs: Set<() => void>) => (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
@@ -159,6 +160,7 @@ export function threadEntries(key: string, t: Thread | null | undefined, unread:
       { label: REFETCH_LABEL, icon: "history", run: () => void refetchChat(key) } as MenuEntry,
     ]),
     ...(t ? [threadOpenEntry(t)] : []),
+    ...(isLeftover(name) ? [] : threadPicEntries(key)),
   ];
 }
 export function threadMenu(e: { preventDefault(): void; clientX: number; clientY: number }, key: string, t: Thread | null | undefined, unread: number, onOpen: (key: string) => void): void {

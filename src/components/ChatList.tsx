@@ -15,6 +15,7 @@ import { markReadEntry } from "../lib/markread";
 import { REFETCH_LABEL, refetchChat } from "../lib/refetch";
 import { THREAD_NAME_MAX, contactOf, shownThread, threadOf } from "../lib/chatkey";
 import { DRAFT_NOTE_SCROLLERS, chatList, draftKey, draftView, isThreadRow, threadStatus, type DraftResult, type ListRow, type ThreadDraft } from "../lib/threads";
+import { ThreadPicture } from "./ThreadPicture";
 import { draftTell, foldThreads, newThreadEntry, submitThreadDraft, threadMenu, useDraftStarts, useFolded, useThreadDraft } from "../lib/threadui";
 import { Addr, KindGlyph, PeerAvatar, Tick, pressKeys, usePlatform } from "./ui";
 import { AgentStatusLine } from "./AgentStatus";
@@ -224,7 +225,7 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
             <div key={c.peer} data-chat={c.peer} className={"crow thread" + (t.depth ? " child" : "") + cls + (c.closed ? " closed" : "")} onClick={click} role="button" tabIndex={0}
               onContextMenu={(e) => { if (platform === "android") pressedAt.current = Date.now(); threadMenu(e, c.peer, c.thread, c.unread, onOpen); }}
               onKeyDown={pressKeys(() => onOpen(c.peer))}>
-              <span className="crow-tmark"><Icon name="thread" /></span>
+              <ThreadPicture chat={c.peer} className="crow-tmark" />
               <div className="crow-main">
                 <div className="crow-l1"><span className="crow-name" title={"Thread " + shownThread(thread)}>{shownThread(thread)}</span>{st ? <span className={"crow-tstat " + st.kind}>{st.text}</span> : null}{when}</div>
                 {/* a thread shows its contact's status for now (docs/status.md) */}

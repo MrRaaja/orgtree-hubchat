@@ -7,6 +7,7 @@ import { usePicture } from "../lib/pictures";
 import { useSnap } from "../lib/store";
 import { Icon, type IconName } from "../lib/icons";
 import { avatarFallback } from "../lib/avatarFallback";
+import { avatarDataUrl, styleCard } from "../lib/stylecard";
 import { displayName, kindInfo, kindOf, presence, splitAddr, tickInfo, type Kind, type ShownState, dmPresence } from "../lib/peers";
 import { useToasts } from "../lib/toast";
 import { appVersion } from "../lib/native";
@@ -65,7 +66,9 @@ export function Avatar({ kind, name, size, pres, presTitle, address, picture, lo
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <span className={"av s" + size + " " + fallback.cls}>
-      {src && src !== failed ? <img src={src} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "inherit" }} onError={() => setFailed(src)} /> : kind === "chat" ? <Icon name="terminal" /> : fallback.text}
+      {src && src !== failed ? <img src={src} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "inherit" }} onError={() => setFailed(src)} /> 
+        // an agent session without a picture: the procedural picture of its style card (docs/thread-pictures.md)
+        : kind === "chat" ? <img className="av-gen" src={avatarDataUrl(styleCard(address ?? name))} alt="" draggable={false} /> : fallback.text}
       {pres === "locked" ? <i className="pres p-locked" title={presTitle}><Icon name="lock" /></i>
         : pres ? <i className={"pres p-" + pres} title={lock ? presTitle + " · in lockdown, you can message them" : presTitle}>{lock ? <Icon name="lock" className="pres-lock" /> : null}</i> : null}
     </span>
