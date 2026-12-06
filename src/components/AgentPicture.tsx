@@ -10,6 +10,7 @@ import { submitOutgoing } from "../lib/store";
 import { toast } from "../lib/toast";
 import { splitAddr } from "../lib/peers";
 import { SquareCrop } from "./SquareCrop";
+import { avatarDataUrl, rasterize, styleCard, type StyleCard } from "../lib/stylecard";
 
 const MAX_SIDE = 512;
 const quote = (s: string) => "'" + s.replace(/'/g, "") + "'";
@@ -34,6 +35,26 @@ export function drawMessage(name: string, idea: string): string {
     + "Reply in one line whether it worked. Do not change anything else.";
 }
 
+/** "Generate" (docs/thread-pictures.md): the upload message, with the style card the picture was drawn from, so the
+ *  agent can keep it and redraw or change it later with tools/avatars. */
+export function generatedMessage(name: string, card: StyleCard): string {
+  return uploadMessage(name) + "\nIt was drawn from this style card (" + card.personality + "); you may keep it as ~/.orgtree/avatars/"
+    + name + ".card.json and redraw it later with tools/avatars/avatar.ts --card:\n" + JSON.stringify(card);
+}
+
+/** A card's picture as PNG bytes, `size` px, painted by the shared renderer. */
+async function cardPng(card: StyleCard, size = 256): Promise<Uint8Array> {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d")!;
+  const img = g.createImageData(size, size);
+  img.data.set(rasterize(card, size));
+  g.putImageData(img, 0, 0);
+  const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/png"));
+  if (!blob) throw new Error("Couldn't make the picture");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 type Picked = { src: string; width: number; height: number; revoke?: string };
 
 /** A square PNG (at most 512 px) from the crop of the preview, drawn on a canvas. */
@@ -56,14 +77,15 @@ async function cropToPng(p: Picked, crop: PictureCrop): Promise<Uint8Array> {
 /** The "Profile picture" section of an agent's contact info. */
 export function AgentPicture({ peer, c, android }: { peer: string; c?: Contact | null; android?: boolean }) {
   const name = agentHubName(peer, c);
-  const [mode, setMode] = useState<"" | "upload" | "draw">("");
+  const [mode, setMode] = useState<"" | "upload" | "draw" | "gen">("");
+  const [gen, setGen] = useState(0); // 0: the picture it shows now without one
   const [picked, setPicked] = useState<Picked | null>(null);
   const [crop, setCrop] = useState<PictureCrop>({ x: .5, y: .5, size: 1 });
   const [idea, setIdea] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
-  const reset = () => { if (picked?.revoke) URL.revokeObjectURL(picked.revoke); setMode(""); setPicked(null); setIdea(""); setError(""); setBusy(false); };
+  const reset = () => { if (picked?.revoke) URL.revokeObjectURL(picked.revoke); setMode(""); setGen(0); setPicked(null); setIdea(""); setError(""); setBusy(false); };
   useEffect(() => reset, [peer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const choose = async (file: File | undefined) => {
@@ -101,6 +123,17 @@ export function AgentPicture({ peer, c, android }: { peer: string; c?: Contact |
       reset();
     } catch (e) { setError(errText(e)); setBusy(false); }
   };
+  const card = styleCard(peer, gen);
+  const sendGenerated = async () => {
+    setBusy(true); setError("");
+    try {
+      const source = await api.savePasted("avatar-" + name.replace(/[^A-Za-z0-9_-]/g, "") + ".png", await cardPng(card));
+      const info = await api.fileInfo(source);
+      submitOutgoing({ id: newId(), peer, body: generatedMessage(name, card), attachments: [{ name: info.name, bytes: info.bytes, source }] });
+      toast("Sent to " + name + ". The picture changes once it runs the command.");
+      reset();
+    } catch (e) { setError(errText(e)); setBusy(false); }
+  };
   const sendDraw = () => {
     submitOutgoing({ id: newId(), peer, body: drawMessage(name, idea), attachments: [] });
     toast("Asked " + name + " to draw a new picture.");
@@ -114,6 +147,7 @@ export function AgentPicture({ peer, c, android }: { peer: string; c?: Contact |
         <div className="apic-row">
           <button className="btn" disabled={busy} onClick={() => { setMode("upload"); fileInput.current?.click(); }}>Upload my own</button>
           <button className="btn" disabled={busy} onClick={() => setMode("draw")}>Draw a new one</button>
+          <button className="btn" disabled={busy} onClick={() => setMode("gen")} title="Make one here from a style card: no model, nothing leaves this device until you send it">Generate</button>
         </div>
       ) : null}
       <input ref={fileInput} type="file" hidden aria-label="Choose a picture for the agent" accept="image/png,image/jpeg,image/webp"
@@ -138,6 +172,17 @@ export function AgentPicture({ peer, c, android }: { peer: string; c?: Contact |
               <button className="btn ghost" disabled={busy} onClick={reset}>Cancel</button>
             </div>
           )}
+        </>
+      ) : null}
+      {mode === "gen" ? (
+        <>
+          <div className="apic-preview" aria-label="Generated picture"><img alt="" src={avatarDataUrl(card)} style={{ width: 96, height: 96 }} /></div>
+          <div className="help">{card.personality} ({card.theme}, {card.shape}, {card.mood})</div>
+          <div className="apic-row">
+            <button className="btn primary" disabled={busy} onClick={() => void sendGenerated()}>Send to {name}</button>
+            <button className="btn" disabled={busy} onClick={() => setGen(gen + 1)}>Another</button>
+            <button className="btn ghost" disabled={busy} onClick={reset}>Cancel</button>
+          </div>
         </>
       ) : null}
       {mode === "draw" ? (
