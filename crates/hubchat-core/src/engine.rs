@@ -3408,6 +3408,8 @@ mod hub_enabled_tests;
 mod hub_disabled_start_test;
 #[path = "engine_pictures.rs"]
 mod engine_pictures;
+#[path = "engine_agentmap.rs"]
+mod engine_agentmap;
 
 #[path = "engine_typing.rs"]
 mod engine_typing;

@@ -723,6 +723,15 @@ export const mockApi: Api = {
   recoverySaved: async () => { st.recovery_saved = true; },
   setProfile: async (name, about) => { await sleep(250); if (st.me) { st.me.name = name.trim(); st.me.about = about.trim(); } },
   picture: async () => null,
+  agentMap: async (peer) => peer.startsWith("hubchat-ui") ? {
+    version: 1, updated: Date.now() / 1000,
+    session: { name: "hubchat-ui", model: "claude-opus-5-5", context_tokens: 310000, active: true },
+    agents: [
+      { id: "a1", description: "Rebuild blind frame from the kit", type: "general-purpose", model: "claude-sonnet-5-5", status: "running", seconds: 1431, tokens: 0, task: "Rebuild the frame..." },
+      { id: "a2", description: "Kit rebuild: blind arm-shooter", type: "worker", model: "claude-opus-5-5", status: "running", seconds: 25419, tokens: 329000, output_tokens: 41000 },
+      { id: "a3", description: "Rebuild blind frame from the kit", type: "worker", status: "done", seconds: 636, tokens: 117100 },
+    ],
+  } : null,
   picturePreview: async () => { throw new Error("Image processing requires the native app"); },
   setPicture: async () => { throw new Error("Image processing requires the native app"); },
   setReadReceipts: async (on) => { st.read_receipts = on; },

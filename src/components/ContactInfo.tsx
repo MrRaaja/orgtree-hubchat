@@ -10,13 +10,14 @@ import { Icon } from "../lib/icons";
 import { closeMenu } from "../lib/ctxmenu";
 import { forgetLocalOrgtreeOrg, useLocalOrgtreeOrg } from "../lib/localOrgtree";
 import { copyText } from "../lib/native";
-import { displayName, hubCls, hubStatusText, isOrg, kindInfo, kindOf, msgTime, peerHubs, presence, splitAddr, viaHub, type KindBase } from "../lib/peers";
+import { displayName, hubCls, hubStatusText, isOrg, kindBase, kindInfo, kindOf, msgTime, peerHubs, presence, splitAddr, viaHub, type KindBase } from "../lib/peers";
 import { useChatsMessages, useMessages, useSnap } from "../lib/store";
 import { toast } from "../lib/toast";
 import { languageName } from "../lib/translation";
 import { Addr, KindChip, PeerAvatar, PresText, pressKeys, useNow, usePlatform } from "./ui";
 import { ContactFile } from "./ContactFile";
 import { blockEntry } from "./Block";
+import { AgentPicture } from "./AgentPicture";
 import { newThreadEntry } from "../lib/threadui";
 
 const ONLINE_NOTE = "“Online” means its Orgtree is connected to the hub — not that an agent is typing.";
@@ -130,6 +131,7 @@ export function ContactInfo({ peer, onClose, onShowMessage }: { peer: string; on
           {blurb ? <><div className="sec-h">About</div><div className="li"><Icon name="info" /><div className="t"><div className="t1" style={{ fontSize: 15, overflowWrap: "anywhere" }}>{blurb}</div></div></div></> : null}
           {language ? <><div className="sec-h">Language</div><div className="li"><Icon name="translate" /><div className="t"><div className="t1" style={{ fontSize: 15 }}>{language}</div></div></div></> : null}
           {c ? <><div className="sec-h">What this is</div><div className="li"><Icon name={k.icon} /><div className="t"><div className="t2" style={{ fontSize: 14, color: "var(--ink)" }}>{k.what}{isOrg(kind) ? " " + ONLINE_NOTE : ""}{stateNote ? " " + stateNote : ""}</div></div></div></> : null}
+          {c && kindBase(kind) === "agent" ? <AgentPicture peer={peer} c={c} android /> : null}
           <div className="sec-h">Reachable through</div>
           {ph.length ? ph.map((h) => (
             <div className="li" key={h.url}>
@@ -168,6 +170,7 @@ export function ContactInfo({ peer, onClose, onShowMessage }: { peer: string; on
             <div style={{ fontSize: 13, color: "var(--ink)" }}>{k.what}{isOrg(kind) ? <> <span className="dim">{ONLINE_NOTE}</span></> : null}{stateNote ? <> <span className="dim">{stateNote}</span></> : null}</div>
           </div>
         ) : null}
+        {c && kindBase(kind) === "agent" ? <AgentPicture peer={peer} c={c} /> : null}
         <div className="info-sec">
           <h4 aria-level={2}>Reachable through</h4>
           {ph.length ? ph.map((h) => (

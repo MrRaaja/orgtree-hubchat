@@ -11,7 +11,7 @@ import { bytes, dayLabel, dayStart, MAX_FILES } from "../lib/format";
 import { copyText, errText } from "../lib/native";
 import { openMenu } from "../lib/ctxmenu";
 import { mentionWireToken } from "../lib/mentions";
-import { displayName, hubByUrl, hubName, hubStatusText, kindInfo, kindOf, limitFor, msgTime, notOnYourHubs, offlineNote, peerHubs, dmPresence, preview, threadLastSeen, viaHub } from "../lib/peers";
+import { displayName, hubByUrl, hubName, hubStatusText, kindBase, kindInfo, kindOf, limitFor, msgTime, notOnYourHubs, offlineNote, peerHubs, dmPresence, preview, threadLastSeen, viaHub } from "../lib/peers";
 import { scanSetup } from "../lib/setup";
 import { getSnap, isLocalId, refreshChats, useMessages, useSendRoute, useSnap, useTyping } from "../lib/store";
 import { FORWARD_MAX_MESSAGES } from "../lib/forward";
@@ -28,6 +28,7 @@ import { refreshKey, useRestoredRefreshState, useRefreshState } from "../lib/ref
 import { HubHelpLink } from "./HubHelp";
 import { HubChip, routeLabel, routeVia } from "./HubPicker";
 import { MessageView } from "./MessageView";
+import { AgentMapButton } from "./AgentMap";
 import { Addr, KindChip, KindGlyph, NoteCard, PeerAvatar, PresText, pressKeys, useIsWindowsDesktop, useNow, usePlatform, useSeenTick } from "./ui";
 import { contactOf, isLeftover, shownThread, threadOf } from "../lib/chatkey";
 import { findThread, threadNames, threadStatus, THREAD_CLOSED_NOTE, THREAD_GONE_NOTE, THREAD_LEFT_NOTE } from "../lib/threads";
@@ -696,6 +697,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
                 <span className="s">{p.state === "disconnected" ? <Icon name="cloud_off" /> : null}{p.short}{tstatus ? " · " + tstatus.text : ""}{viaLabel && hubs.length > 1 ? " · " + viaLabel : ""}</span>
               </div>
             </div>
+            {kindBase(kind) === "agent" ? <AgentMapButton peer={contact} /> : null}
             <button className="icon-btn" onClick={onMenu} aria-label="More"><Icon name="more_vert" /></button>
           </div>
         )}
@@ -731,6 +733,7 @@ export function Conversation({ peer, onBack, onInfo, onOpenAddr, onLeaveClosed, 
               : via ? <><span className={"sep" + gone(parts.hub)} /><span className="chip hubchip" title={"Messages go through hub " + via.name}>via {via.name}</span></> : null}
           </div>
         </div>
+        {kindBase(kind) === "agent" ? <AgentMapButton peer={contact} /> : null}
         {threadName && isLeftover(threadName) ? null : <button className="icon-btn" onClick={() => void refetchChat(peer)} title={REFETCH_LABEL} aria-label={REFETCH_LABEL}><Icon name="history" /></button>}
         <button className="icon-btn" onClick={copyAddr} title="Copy address" aria-label="Copy address"><Icon name="copy" /></button>
         <button className={"icon-btn" + (infoOn ? " on" : "")} onClick={onContact} title="Contact info (Ctrl+I)" aria-label="Contact info" aria-pressed={!!infoOn}><Icon name="info" /></button>

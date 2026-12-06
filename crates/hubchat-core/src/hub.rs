@@ -101,6 +101,8 @@ impl std::fmt::Display for HubAddress {
 
 #[path = "hub_pictures.rs"]
 mod hub_pictures;
+#[path = "hub_agentmap.rs"]
+mod hub_agentmap;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Health {

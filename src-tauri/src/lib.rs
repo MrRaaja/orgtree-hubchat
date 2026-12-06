@@ -483,6 +483,7 @@ pub fn run() {
             commands::hc_recovery_saved,
             commands::hc_set_profile,
             commands::hc_picture,
+            commands::hc_agent_map,
             commands::hc_picture_preview,
             commands::hc_set_picture,
             commands::hc_set_read_receipts,

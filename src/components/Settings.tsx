@@ -28,11 +28,13 @@ import { GuideBody } from "./Guide";
 import { TransfersPanel } from "./Transfers";
 import { pickStatus } from "./StatusPicker";
 import { scanSetup } from "../lib/setup";
+import { liveLimits, pillText, usageFrom } from "../lib/usage";
+import { UsageBars } from "./Usage";
 import { Addr, Avatar, Confirm, NoteCard, QR, Switch, pressKeys, useDeviceWord, useDialogFocus, useIsWindowsDesktop, useNow, usePlatform, useWeb } from "./ui";
 
-export type SetTab = "profile" | "hubs" | "devices" | "transfers" | "notifications" | "recovery" | "privacy" | "appearance" | "general" | "developer" | "help" | "changelog" | "about";
+export type SetTab = "profile" | "hubs" | "devices" | "transfers" | "notifications" | "recovery" | "privacy" | "appearance" | "general" | "usage" | "developer" | "help" | "changelog" | "about";
 /** Every section (Android titles its screens from this too; General and Developer are desktop only). */
-export const TABS: [SetTab, string, IconName][] = [["profile", "Profile", "person"], ["hubs", "Hubs", "dns"], ["devices", "Devices", "computer"], ["transfers", "Transfers", "transfers"], ["notifications", "Notifications", "bell"], ["recovery", "Recovery words", "key"], ["privacy", "Privacy", "privacy"], ["appearance", "Appearance", "palette"], ["general", "General", "tune"], ["developer", "Developer", "terminal"], ["help", "Help", "help"], ["changelog", "Changelog", "history"], ["about", "About", "info"]];
+export const TABS: [SetTab, string, IconName][] = [["profile", "Profile", "person"], ["hubs", "Hubs", "dns"], ["devices", "Devices", "computer"], ["transfers", "Transfers", "transfers"], ["notifications", "Notifications", "bell"], ["recovery", "Recovery words", "key"], ["privacy", "Privacy", "privacy"], ["appearance", "Appearance", "palette"], ["general", "General", "tune"], ["usage", "Claude usage", "hourglass"], ["developer", "Developer", "terminal"], ["help", "Help", "help"], ["changelog", "Changelog", "history"], ["about", "About", "info"]];
 
 // ---------------------------------------------------------------- shapes
 function Row({ icon, t1, t2, right, onClick }: { icon?: IconName; t1: ReactNode; t2?: ReactNode; right?: ReactNode; onClick?: () => void }) {
@@ -64,6 +66,10 @@ function Sec({ title, children, first }: { title?: ReactNode; children: ReactNod
   const platform = usePlatform();
   if (platform === "android") return <>{title ? <div className="sec-h">{title}</div> : null}{children}</>;
   return <div className="set-sec" style={first ? { marginTop: 6 } : undefined}>{title ? <h4 aria-level={3}>{title}</h4> : null}{children}</div>;
+}
+/** Settings › Claude usage (docs/usage-limits.md): a card on both layouts. */
+function UsageSection() {
+  return usePlatform() === "android" ? <div className="card"><UsageBars /></div> : <Sec first><Card><UsageBars /></Card></Sec>;
 }
 function Card({ children }: { children: ReactNode }) {
   return usePlatform() === "android" ? <>{children}</> : <div className="set-card">{children}</div>;
@@ -823,6 +829,7 @@ export function SettingsSection({ tab, onLink, goTab, onOpenChat, profileDraft, 
     case "transfers": return <TransfersPanel onOpen={onOpenChat} />;
     case "notifications": return <Notifications />;
     case "general": return <General />;
+    case "usage": return <UsageSection />;
     case "developer": return <Developer />;
     case "recovery": return <Recovery />;
     case "privacy": return <Privacy />;
@@ -890,6 +897,7 @@ export function SettingsList({ onOpen, onBack }: { onOpen: (t: SetTab) => void; 
   const pref = useThemePref();
   const version = useVersion();
   const hs = hubSummary(snap.state!.hubs);
+  const usageSummary = pillText(liveLimits(usageFrom(snap.directory), Date.now())) || "Not set up";
   const chev = <Icon name="chevron_right" className="chev" />;
   const warn = <span className="warnmark" />;
   return (
@@ -908,6 +916,7 @@ export function SettingsList({ onOpen, onBack }: { onOpen: (t: SetTab) => void; 
         <Row icon="key" t1="Recovery words" t2={snap.state!.recovery_saved ? "Saved" : <span style={{ color: "var(--warn)" }}>Not saved yet</span>} right={<>{snap.state!.recovery_saved ? null : warn}{chev}</>} onClick={() => onOpen("recovery")} />
         <Row icon="privacy" t1="Privacy" t2="Read receipts · who can reach you" right={chev} onClick={() => onOpen("privacy")} />
         <Row icon="palette" t1="Appearance" t2={pref === "system" ? "Match system" : pref === "light" ? "Light" : "Dark"} right={chev} onClick={() => onOpen("appearance")} />
+        <Row icon="hourglass" t1="Claude usage" t2={usageSummary} right={chev} onClick={() => onOpen("usage")} />
         <Row icon="help" t1="Help" t2="Setting up Hubchat" right={chev} onClick={() => onOpen("help")} />
         <Row icon="history" t1="Changelog" t2="What changed in each version" right={chev} onClick={() => onOpen("changelog")} />
         <Row icon="info" t1="About" t2={version ? "Version " + version : undefined} right={chev} onClick={() => onOpen("about")} />

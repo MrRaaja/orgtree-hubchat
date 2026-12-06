@@ -17,6 +17,7 @@ import { THREAD_NAME_MAX, contactOf, shownThread, threadOf } from "../lib/chatke
 import { DRAFT_NOTE_SCROLLERS, chatList, draftKey, draftView, isThreadRow, threadStatus, type ChatFilter, type DraftResult, type ListRow, type ThreadDraft } from "../lib/threads";
 import { draftTell, foldThreads, newThreadEntry, submitThreadDraft, threadMenu, useDraftStarts, useFolded, useThreadDraft } from "../lib/threadui";
 import { Addr, KindGlyph, PeerAvatar, Tick, pressKeys, usePlatform } from "./ui";
+import { NewSessionDialog, groupEntries, projectTree, toggleProject, useChoices, useCollapsed, useRowDrag } from "./ProjectTree";
 
 export type { ChatFilter };
 
@@ -33,7 +34,8 @@ export function useFilteredChats(filter: ChatFilter, q: string, open: string | n
     agent: (a) => isAgent(byAddr.get(a)),
     category: (a) => kindCategory(byAddr.get(a)),
   }), [chats, threads, byAddr, open, folded, drafting, filter, q]);
-  return { rows: list.rows, counts: list.counts, total: chats.length };
+  const found = useMemo(() => (q.trim() ? list.rows.map((r) => ({ ...r, searched: true })) : list.rows), [list, q]);
+  return { rows: found, counts: list.counts, total: chats.length };
 }
 
 /** The "Copy mention" entry of every menu: copies exactly `mention`. */
@@ -68,6 +70,7 @@ export function chatMenu(e: ReactMouseEvent, peer: string, onOpen: (peer: string
       ...(unreadCount > 0 ? [markReadEntry(peer)] : []),
       { label: REFETCH_LABEL, icon: "history" as const, run: () => void refetchChat(peer) },
       { label: "Close DM", icon: "close" as const, run: () => onCloseDm(peer) },
+      ...groupEntries(peer),
     ] : []),
     "sep",
     // Block / Unblock (Mail hub 2.6.0), as the chat's header menu offers it
@@ -93,7 +96,7 @@ const foldLabel = (f: { folded: boolean; hidden: number }) =>
  *  2026-12-04 13:26Z). What it says, and when the button is on, is `draftView` (tools/threads-draft.test.ts); the
  *  field and its note are Onboarding's id field's (`.input.bad`, `.help.bad`). The note is no standing line: it is drawn only when there is something
  *  to say, OVER what lies below the row, so the list does not move (user 2026-12-04 12:47Z). */
-function DraftRow({ draft, onOpen }: { draft: ThreadDraft; onOpen: (key: string) => void }) {
+function DraftRow({ draft, onOpen, child }: { draft: ThreadDraft; onOpen: (key: string) => void; child?: boolean }) {
   const threads = useSnap().threads;
   const view = draftView(draft, threads);
   const field = useRef<HTMLInputElement>(null);
@@ -126,7 +129,7 @@ function DraftRow({ draft, onOpen }: { draft: ThreadDraft; onOpen: (key: string)
     // and from there too Escape discards the draft and going elsewhere in the window does (review 2026-12-04,
     // @threads-neon HC-A2-1: with the handlers on the field only, a draft whose button had the cursor could not be
     // left). Within the row nothing happens; the whole window in the background keeps a draft with text.
-    <div ref={row} className="crow thread draft" data-thread-draft={draft.contact}
+    <div ref={row} className={"crow thread draft" + (child ? " child" : "")} data-thread-draft={draft.contact}
       onBlur={(e) => {
         if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
         draftTell({ type: document.hasFocus() ? "outside" : "blur" });
@@ -160,6 +163,26 @@ function DraftRow({ draft, onOpen }: { draft: ThreadDraft; onOpen: (key: string)
   );
 }
 
+/** The list's rows with the session groups applied: contacts are ordered into the groups, and each keeps its
+ *  thread rows right under it. Collapsing a group hides only its quiet sessions, as folding threads does: one with
+ *  unread mail or a waiting question (its own or a thread's), the one on screen, one a "New thread…" draft is
+ *  under, and what a search found, stay. */
+function grouped(rows: SearchRow[], closed: Set<string>, chosen: ReturnType<typeof useChoices>, selected: string | null, draft: string | null) {
+  const threads = new Map<string, ListRow[]>();
+  for (const r of rows) if (isThreadRow(r)) threads.set(contactOf(r.peer), [...(threads.get(contactOf(r.peer)) || []), r]);
+  const loud = (c: ListRow) => c.unread > 0 || c.needs_answer > 0 || c.peer === selected;
+  let hidden = false;
+  return projectTree(rows.filter((r) => !isThreadRow(r)), new Set<string>(), chosen).flatMap((t) => {
+    const block: ListRow[] = [t.row, ...(threads.get(t.row.peer) || [])];
+    if (!t.depth) hidden = closed.has(t.row.peer);
+    else if (hidden && !t.row.searched && draft !== t.row.peer && !block.some(loud)) return [];
+    const place = t.depth ? t : { ...t, open: !hidden };
+    return block.map((c) => ({ c, t: place }));
+  });
+}
+
+type SearchRow = ListRow & { /** shown because of the search box */ searched?: boolean };
+
 export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQuestion }: { rows: ListRow[]; selected: string | null; onOpen: (peer: string) => void; onInfo?: (peer: string) => void; onCloseDm?: (peer: string) => void; /** open the chat, then scroll to the pending card and highlight it */ onShowQuestion?: (peer: string, id: string) => void }) {
   const snap = useSnap();
   const platform = usePlatform();
@@ -168,10 +191,16 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
   const draft = useThreadDraft();
   // a phone's long-press (the WebView's contextmenu) may be followed by the click of the lift: it must not open the chat
   const pressedAt = useRef(0);
+  const closed = useCollapsed();
+  const chosen = useChoices();
+  const { drag, start, wasDrag } = useRowDrag(rows.filter((r) => !isThreadRow(r)).map((r) => r.peer), platform !== "android");
+  const [newFor, setNewFor] = useState<string | null>(null);
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
     <>
-      {rows.map((c) => {
-        // a row is a contact's (its main conversation) or, indented under it, one of its threads: its key says which
+      {grouped(rows, closed, chosen, selected, draft?.contact ?? null).map(({ c, t }) => {
+        // a row is a contact's (its main conversation) or, indented under it, one of its threads: its key says which.
+        // `t` is the CONTACT's place in the session groups (ProjectTree.tsx): its threads go where it goes
         const contact = contactOf(c.peer), thread = threadOf(c.peer);
         const ct = snap.byAddr.get(contact);
         const m = c.last;
@@ -192,7 +221,7 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
           // presence dot stays on the contact
           const st = c.thread === undefined ? null : threadStatus(c.thread);
           return (
-            <div key={c.peer} data-chat={c.peer} className={"crow thread" + cls + (c.closed ? " closed" : "")} onClick={click} role="button" tabIndex={0}
+            <div key={c.peer} data-chat={c.peer} className={"crow thread" + (t.depth ? " child" : "") + cls + (c.closed ? " closed" : "")} onClick={click} role="button" tabIndex={0}
               onContextMenu={(e) => { if (platform === "android") pressedAt.current = Date.now(); threadMenu(e, c.peer, c.thread, c.unread, onOpen); }}
               onKeyDown={pressKeys(() => onOpen(c.peer))}>
               <span className="crow-tmark"><Icon name="thread" /></span>
@@ -203,11 +232,13 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
             </div>
           );
         }
-        const name = displayName(ct, contact);
+        const name = t.label ?? displayName(ct, contact);
         const fold = c.fold;
         return (
           <Fragment key={c.peer}>
-            <div data-chat={c.peer} className={"crow" + cls} onClick={click} role="button" tabIndex={0}
+            <div data-chat={c.peer} data-peer={c.peer} onPointerDown={start(c.peer)}
+              className={"crow" + (t.depth ? " child" : "") + cls + (drag?.from === c.peer ? " dragging" : "") + (drag?.over === c.peer ? " droptarget" : "")}
+              onClick={() => { if (!wasDrag()) click(); }} role="button" tabIndex={0}
               // a double click on a contact that has threads folds or unfolds them, as its chevron does (user
               // 2026-12-04 13:13Z: "add double-click the main hubchat entry to expand or collapse its threads")
               onDoubleClick={fold ? () => foldThreads(contact, !fold.folded) : undefined}
@@ -223,14 +254,15 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
                       onClick={(e) => { e.stopPropagation(); foldThreads(contact, !fold.folded); }}>
                       <Icon name={fold.folded ? "chevron_right" : "expand_more"} />{fold.folded && fold.hidden ? <span className="n">{fold.hidden}</span> : null}
                     </button>
-                  ) : null}{when}</div>
+                  ) : null}{when}{t.head ? <span className="ptools" onKeyDown={stop} onDoubleClick={stop}>{t.kids ? <button type="button" className="ptbtn" title={(t.open ? "Hide " : "Show ") + t.kids + (t.kids === 1 ? " session" : " sessions")} aria-label={(t.open ? "Hide " : "Show ") + t.kids + " sessions"} onClick={(e) => { stop(e); toggleProject(c.peer); }}><Icon name={t.open ? "expand_less" : "expand_more"} />{t.open ? null : <span className="pk">{t.kids}</span>}</button> : null}<button type="button" className="ptbtn padd" title="New session for this project" aria-label="New session for this project" onClick={(e) => { stop(e); setNewFor(c.peer); }}><Icon name="add" /></button></span> : null}</div>
                 {line2}
               </div>
             </div>
-            {draft && draft.contact === c.peer ? <DraftRow draft={draft} onOpen={onOpen} /> : null}
+            {draft && draft.contact === c.peer ? <DraftRow draft={draft} onOpen={onOpen} child={!!t.depth} /> : null}
           </Fragment>
         );
       })}
+      {newFor ? <NewSessionDialog peer={newFor} onClose={() => setNewFor(null)} /> : null}
     </>
   );
 }

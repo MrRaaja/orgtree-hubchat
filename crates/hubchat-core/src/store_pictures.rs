@@ -154,6 +154,20 @@ mod tests {
         let mut v=serde_json::to_value(&record).unwrap();v["picture_owner"]=serde_json::json!(identity);
         record=serde_json::from_value(v).unwrap();record
     }
+    /// Fork: an agent session (kind "chat") in the roster is eligible, keeps its picture and lists it.
+    #[test]
+    fn picture_agent_session_is_eligible_stored_and_listed() {
+        let s=Store::open_in_memory().unwrap();s.set_meta("identity.address","me").unwrap();
+        let a="a".repeat(64);
+        s.add_hub("hub-a","hub-a").unwrap();
+        let entry=serde_json::from_value(serde_json::json!({"slug":"agent","kind":"chat","org_name":"agent","picture_owner":a})).unwrap();
+        s.upsert_roster("hub-a",&[entry]).unwrap();
+        assert!(s.picture_eligible("agent").unwrap(),"agent session not eligible");
+        let record=scoped(image(next_revision(None).unwrap()),&a);
+        assert!(s.merge_picture("me","agent",&record).unwrap(),"agent picture not admitted");
+        assert_eq!(s.picture("agent").unwrap(),Some(record));
+        assert!(s.directory().unwrap()[0].picture.is_some(),"agent picture not in the directory");
+    }
     #[test]
     fn picture_reused_address_does_not_inherit_bytes_or_high_water_or_late_response() {
         let s=store();let a="a".repeat(64);let b="b".repeat(64);
