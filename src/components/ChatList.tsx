@@ -17,6 +17,7 @@ import { THREAD_NAME_MAX, contactOf, shownThread, threadOf } from "../lib/chatke
 import { DRAFT_NOTE_SCROLLERS, chatList, draftKey, draftView, isThreadRow, threadStatus, type DraftResult, type ListRow, type ThreadDraft } from "../lib/threads";
 import { draftTell, foldThreads, newThreadEntry, submitThreadDraft, threadMenu, useDraftStarts, useFolded, useThreadDraft } from "../lib/threadui";
 import { Addr, KindGlyph, PeerAvatar, Tick, pressKeys, usePlatform } from "./ui";
+import { AgentStatusLine } from "./AgentStatus";
 import { NewSessionDialog, groupEntries, projectTree, toggleProject, useChoices, useCollapsed, useRowDrag } from "./ProjectTree";
 
 export type ChatFilter = "all" | "agents" | "people";
@@ -226,6 +227,8 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
               <span className="crow-tmark"><Icon name="thread" /></span>
               <div className="crow-main">
                 <div className="crow-l1"><span className="crow-name" title={"Thread " + shownThread(thread)}>{shownThread(thread)}</span>{st ? <span className={"crow-tstat " + st.kind}>{st.text}</span> : null}{when}</div>
+                {/* a thread shows its contact's status for now (docs/status.md) */}
+                <AgentStatusLine c={ct} className="crow-status" />
                 {line2}
               </div>
             </div>
@@ -254,6 +257,7 @@ export function ChatRows({ rows, selected, onOpen, onInfo, onCloseDm, onShowQues
                       <Icon name={fold.folded ? "chevron_right" : "expand_more"} />{fold.folded && fold.hidden ? <span className="n">{fold.hidden}</span> : null}
                     </button>
                   ) : null}{when}{t.head ? <span className="ptools" onKeyDown={stop} onDoubleClick={stop}>{t.kids ? <button type="button" className="ptbtn" title={(t.open ? "Hide " : "Show ") + t.kids + (t.kids === 1 ? " session" : " sessions")} aria-label={(t.open ? "Hide " : "Show ") + t.kids + " sessions"} onClick={(e) => { stop(e); toggleProject(c.peer); }}><Icon name={t.open ? "expand_less" : "expand_more"} />{t.open ? null : <span className="pk">{t.kids}</span>}</button> : null}<button type="button" className="ptbtn padd" title="New session for this project" aria-label="New session for this project" onClick={(e) => { stop(e); setNewFor(c.peer); }}><Icon name="add" /></button></span> : null}</div>
+                <AgentStatusLine c={ct} className="crow-status" />
                 {line2}
               </div>
             </div>
