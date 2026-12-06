@@ -30,11 +30,12 @@ import { pickStatus } from "./StatusPicker";
 import { scanSetup } from "../lib/setup";
 import { liveLimits, pillText, usageFrom } from "../lib/usage";
 import { UsageBars } from "./Usage";
+import { MyDevices } from "./MyDevices";
 import { Addr, Avatar, Confirm, NoteCard, QR, Switch, pressKeys, useDeviceWord, useDialogFocus, useIsWindowsDesktop, useNow, usePlatform, useWeb } from "./ui";
 
-export type SetTab = "profile" | "hubs" | "devices" | "transfers" | "notifications" | "recovery" | "privacy" | "appearance" | "general" | "usage" | "developer" | "help" | "changelog" | "about";
+export type SetTab = "profile" | "hubs" | "devices" | "transfers" | "notifications" | "recovery" | "privacy" | "appearance" | "general" | "usage" | "mydevices" | "developer" | "help" | "changelog" | "about";
 /** Every section (Android titles its screens from this too; General and Developer are desktop only). */
-export const TABS: [SetTab, string, IconName][] = [["profile", "Profile", "person"], ["hubs", "Hubs", "dns"], ["devices", "Devices", "computer"], ["transfers", "Transfers", "transfers"], ["notifications", "Notifications", "bell"], ["recovery", "Recovery words", "key"], ["privacy", "Privacy", "privacy"], ["appearance", "Appearance", "palette"], ["general", "General", "tune"], ["usage", "Claude usage", "hourglass"], ["developer", "Developer", "terminal"], ["help", "Help", "help"], ["changelog", "Changelog", "history"], ["about", "About", "info"]];
+export const TABS: [SetTab, string, IconName][] = [["profile", "Profile", "person"], ["hubs", "Hubs", "dns"], ["devices", "Devices", "computer"], ["transfers", "Transfers", "transfers"], ["notifications", "Notifications", "bell"], ["recovery", "Recovery words", "key"], ["privacy", "Privacy", "privacy"], ["appearance", "Appearance", "palette"], ["general", "General", "tune"], ["usage", "Claude usage", "hourglass"], ["mydevices", "My devices", "computer"], ["developer", "Developer", "terminal"], ["help", "Help", "help"], ["changelog", "Changelog", "history"], ["about", "About", "info"]];
 
 // ---------------------------------------------------------------- shapes
 function Row({ icon, t1, t2, right, onClick }: { icon?: IconName; t1: ReactNode; t2?: ReactNode; right?: ReactNode; onClick?: () => void }) {
@@ -830,6 +831,7 @@ export function SettingsSection({ tab, onLink, goTab, onOpenChat, profileDraft, 
     case "notifications": return <Notifications />;
     case "general": return <General />;
     case "usage": return <UsageSection />;
+    case "mydevices": return <MyDevices />;
     case "developer": return <Developer />;
     case "recovery": return <Recovery />;
     case "privacy": return <Privacy />;
@@ -917,6 +919,7 @@ export function SettingsList({ onOpen, onBack }: { onOpen: (t: SetTab) => void; 
         <Row icon="privacy" t1="Privacy" t2="Read receipts · who can reach you" right={chev} onClick={() => onOpen("privacy")} />
         <Row icon="palette" t1="Appearance" t2={pref === "system" ? "Match system" : pref === "light" ? "Light" : "Dark"} right={chev} onClick={() => onOpen("appearance")} />
         <Row icon="hourglass" t1="Claude usage" t2={usageSummary} right={chev} onClick={() => onOpen("usage")} />
+        <Row icon="computer" t1="My devices" t2="Where to install things · tags" right={chev} onClick={() => onOpen("mydevices")} />
         <Row icon="help" t1="Help" t2="Setting up Hubchat" right={chev} onClick={() => onOpen("help")} />
         <Row icon="history" t1="Changelog" t2="What changed in each version" right={chev} onClick={() => onOpen("changelog")} />
         <Row icon="info" t1="About" t2={version ? "Version " + version : undefined} right={chev} onClick={() => onOpen("about")} />
